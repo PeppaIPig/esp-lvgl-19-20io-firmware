@@ -94,8 +94,14 @@ def find_drivers_dir(custom_path=None):
         os.path.join(SCRIPT_DIR, "..", "..", "05_核心驱动源码_Python"),
         os.path.join(SCRIPT_DIR, "..", "..", "core_drivers"),
         "/Users/a3500/Desktop/MIX/yugege_esp32robot/core_drivers",
-        "/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_完整交付包20161122/05_核心驱动源码_Python",
+        "/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_完整交付包20261124/05_核心驱动源码_Python",
     ]
+    try:
+        import glob
+        for matched in sorted(glob.glob("/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_完整交付包*/05_核心驱动源码_Python"), reverse=True):
+            candidates.append(matched)
+    except Exception:
+        pass
     for c in candidates:
         if os.path.isdir(c):
             if os.path.exists(os.path.join(c, "yugege_robot.py")):

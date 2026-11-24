@@ -133,14 +133,20 @@ def detect_psram_and_firmware(port):
     print(f"[★ 硬件识别成功]: {hw_desc}")
     print(f"[★ 自动匹配固件]: {target_bin}")
 
-    bin_path = os.path.join(SCRIPT_DIR, target_bin)
-    if not os.path.exists(bin_path):
-        fallback = os.path.join(SCRIPT_DIR, "firmware.bin")
-        if os.path.exists(fallback):
-            print(f"[提示] 未找到 {target_bin}，回退使用通用镜像: firmware.bin")
-            bin_path = fallback
-        else:
-            raise FileNotFoundError(f"未找到固件文件: {target_bin}")
+    bin_candidates = [
+        os.path.join(SCRIPT_DIR, target_bin),
+        os.path.join(SCRIPT_DIR, "01_固件与一键刷机工具", "Windows一键刷机", target_bin),
+        os.path.join(SCRIPT_DIR, "01_固件与一键刷机工具", "Mac一键刷机", target_bin),
+        os.path.join(SCRIPT_DIR, "..", target_bin),
+        os.path.join(SCRIPT_DIR, "..", "01_固件与一键刷机工具", "Windows一键刷机", target_bin),
+        os.path.join(SCRIPT_DIR, "..", "01_固件与一键刷机工具", "Mac一键刷机", target_bin),
+        os.path.join(SCRIPT_DIR, "firmware.bin"),
+        os.path.join(SCRIPT_DIR, "01_固件与一键刷机工具", "Windows一键刷机", "firmware.bin"),
+        os.path.join(SCRIPT_DIR, "01_固件与一键刷机工具", "Mac一键刷机", "firmware.bin"),
+    ]
+    bin_path = next((p for p in bin_candidates if os.path.exists(p)), None)
+    if not bin_path:
+        raise FileNotFoundError(f"未找到固件文件: {target_bin} (已搜索当前目录及 01_固件与一键刷机工具 目录)")
 
     return bin_path, hw_desc
 

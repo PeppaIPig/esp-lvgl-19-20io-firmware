@@ -1,14 +1,14 @@
 @echo off
 setlocal EnableExtensions
 rem ==============================================================================
-rem ESP32-S3 Drivers Upload & Sync Tool (Windows)
+rem ESP32-S3 Drivers Upload Tool
 rem ==============================================================================
 cd /d "%~dp0"
 title ESP32-S3 Drivers Upload Tool
 
 set "PYTHON_CMD="
 set "CAND="
-set "UPLOAD_RET=1"
+set "RUN_RET=1"
 
 rem ---- 1. python in PATH -------------------------------------------------------
 where python >nul 2>&1
@@ -18,7 +18,6 @@ call :probe
 if defined PYTHON_CMD goto have_python
 
 :try_py
-rem ---- 2. py launcher ---------------------------------------------------------
 where py >nul 2>&1
 if errorlevel 1 goto try_python3
 set "CAND=py -3"
@@ -26,7 +25,6 @@ call :probe
 if defined PYTHON_CMD goto have_python
 
 :try_python3
-rem ---- 3. python3 -------------------------------------------------------------
 where python3 >nul 2>&1
 if errorlevel 1 goto try_localappdata
 set "CAND=python3"
@@ -34,16 +32,13 @@ call :probe
 if defined PYTHON_CMD goto have_python
 
 :try_localappdata
-rem ---- 4. %LOCALAPPDATA%\Programs\Python\Python3* -----------------------------
 for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do call :probe_file "%%D\python.exe"
 if defined PYTHON_CMD goto have_python
 
 :try_cpython
-rem ---- 5. C:\Python3* ---------------------------------------------------------
 for /d %%D in ("C:\Python3*") do call :probe_file "%%D\python.exe"
 if defined PYTHON_CMD goto have_python
 
-rem ---- Python not found -------------------------------------------------------
 goto no_python
 
 :probe
@@ -61,20 +56,35 @@ goto :eof
 :have_python
 echo [OK] Using Python: %PYTHON_CMD%
 echo.
-%PYTHON_CMD% "%~dp0upload_drivers.py" %*
-set "UPLOAD_RET=%errorlevel%"
+
+set "SCRIPT_FILE="
+if exist "%~dp0upload_drivers.py" set "SCRIPT_FILE=%~dp0upload_drivers.py"
+if "%SCRIPT_FILE%"=="" (
+    for /r "%~dp0" %%F in (upload_drivers.py) do if exist "%%F" set "SCRIPT_FILE=%%F"
+)
+
+if "%SCRIPT_FILE%"=="" (
+    echo [ERROR] upload_drivers.py was not found!
+    echo Current directory: %~dp0
+    echo.
+    pause
+    exit /b 1
+)
+
+%PYTHON_CMD% "%SCRIPT_FILE%" %*
+set "RUN_RET=%errorlevel%"
 echo.
-if "%UPLOAD_RET%"=="0" goto upload_ok
-echo [NOTE] Upload finished with code %UPLOAD_RET%.
-goto upload_end
+if "%RUN_RET%"=="0" goto run_ok
+echo [NOTE] Finished with code %RUN_RET%.
+goto run_end
 
-:upload_ok
-echo [SUCCESS] Drivers upload completed!
+:run_ok
+echo [SUCCESS] Operation completed!
 
-:upload_end
+:run_end
 echo.
 pause
-exit /b %UPLOAD_RET%
+exit /b %RUN_RET%
 
 :no_python
 echo ==============================================================================

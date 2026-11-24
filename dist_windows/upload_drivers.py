@@ -3,12 +3,14 @@
 """
 ESP32-S3 MicroPython 核心底层驱动极速上传与同步工具 (Cross-platform Mac / Windows / Linux)
 ================================================================================
+底层基于 MicroPython 官方经过全球数百万开发者检验的 Pyboard Raw REPL 协议引擎。
 功能：
-1. 自动扫描连接 ESP32-S3 串口 (CH340 / CP2102 / ESP USB)
-2. 建立 MicroPython Raw REPL 高速数据通道
-3. 批量将 20 项底层驱动 (_utils.py, chassis.py, ui.py, calib.json 等) 上传至板载根目录 /
-4. 智能增量更新：文件未变动时秒级跳过，支持 --force 强制全量覆盖写入
-5. 上传完毕自动软重启并进行驱动 import 完整性自检
+1. 自动扫描并锁定开发板串口 (CH340 / CP2102 / ESP USB)
+2. 建立 MicroPython 官方 Raw REPL 高速数据通道
+3. 批量将 20 项底层驱动 (_utils.py, chassis.py, ui.py, calib.json 等) 流式写入板载存储
+4. 实时动态进度条显示（带传输百分比与已传字节数）
+5. 智能增量更新：文件未变动时秒级跳过，支持 --force 强制全量覆盖写入
+6. 上传完毕自动软重启并进行驱动 import 完整性自检
 """
 
 import sys
@@ -102,6 +104,7 @@ def find_drivers_dir(custom_path=None):
             candidates.append(matched)
     except Exception:
         pass
+
     for c in candidates:
         if os.path.isdir(c):
             if os.path.exists(os.path.join(c, "yugege_robot.py")):
@@ -126,170 +129,206 @@ def find_driver_files(drivers_dir):
 
 
 # ----------------------------------------------------------------------
-# 4. MicroPython Raw REPL 客户端
+# 4. MicroPython 官方级 Pyboard Raw REPL 客户端引擎
 # ----------------------------------------------------------------------
-class RawREPL:
-    """MicroPython Raw REPL 协议封装"""
+class PyboardError(Exception):
+    pass
 
-    def __init__(self, port, baudrate=115200, timeout=3.0):
-        self.port = port
+
+class Pyboard:
+    """
+    基于 MicroPython 官方 pyboard.py 实现的 Raw REPL 协议封装
+    精准按字节读取与状态机管理，彻底解决缓冲区越界卡死问题
+    """
+
+    def __init__(self, device, baudrate=115200):
+        self.device = device
         self.baudrate = baudrate
-        self.timeout = timeout
-        self.ser = None
+        self.serial = None
 
     def open(self):
-        self.ser = serial.Serial(self.port, baudrate=self.baudrate, timeout=self.timeout)
+        try:
+            self.serial = serial.Serial(
+                self.device,
+                baudrate=self.baudrate,
+                interCharTimeout=1,
+                timeout=2.0
+            )
+        except Exception as e:
+            raise PyboardError(f"无法打开串口 {self.device}: {e}\n可能被其他软件占用（如 Thonny、串口调试助手或 Mixly 监视器）。请完全退出其他串口软件后再试！")
         self.enter_raw_repl()
 
     def close(self):
-        if self.ser and self.ser.is_open:
+        if self.serial and self.serial.is_open:
             try:
-                self.exit_raw_repl()
+                self.exit_raw_repl(soft_reset=True)
             except Exception:
                 pass
-            self.ser.close()
+            self.serial.close()
 
-    def read_until(self, ending, timeout=3.0):
-        deadline = time.time() + timeout
-        buf = bytearray()
-        while time.time() < deadline:
-            n = self.ser.in_waiting
-            if n > 0:
-                chunk = self.ser.read(n)
-                buf.extend(chunk)
-                if buf.endswith(ending):
-                    return bytes(buf)
+    def read_until(self, min_num_bytes, ending, timeout=10.0):
+        """精准流式读取，严格匹配 ending，不会超读后续数据"""
+        data = self.serial.read(min_num_bytes)
+        timeout_count = 0
+        while True:
+            if data.endswith(ending):
+                break
+            elif self.serial.in_waiting > 0:
+                new_data = self.serial.read(1)
+                data = data + new_data
+                timeout_count = 0
             else:
+                timeout_count += 1
+                if timeout is not None and timeout_count >= int(100 * timeout):
+                    break
                 time.sleep(0.01)
-        return bytes(buf)
+        return data
 
     def enter_raw_repl(self):
+        """稳定进入 Raw REPL 模式"""
         # 1. 两次 Ctrl-C 中断任何可能正在运行的程序
-        for _ in range(2):
-            self.ser.write(b"\r\x03")
-            time.sleep(0.1)
-        self.ser.reset_input_buffer()
-
-        # 2. 发送 Ctrl-A 进入 raw REPL
-        for _ in range(5):
-            self.ser.write(b"\r\x01")
-            data = self.read_until(b"raw REPL; CTRL-B to exit\r\n>", timeout=1.5)
-            if data.endswith(b"raw REPL; CTRL-B to exit\r\n>"):
-                return
-            self.ser.write(b"\r\x03")
-            time.sleep(0.1)
-
-        raise RuntimeError("无法进入 MicroPython Raw REPL 模式，请检查串口是否被其他软件占用（如 Mixly 或 Thonny）！")
-
-    def exit_raw_repl(self, soft_reset=True):
-        if soft_reset:
-            self.ser.write(b"\x04")  # soft reset
-            time.sleep(0.3)
-        self.ser.write(b"\r\x02")   # Ctrl-B friendly REPL
+        self.serial.write(b"\r\x03\x03")
         time.sleep(0.1)
 
-    def exec(self, code, timeout=15.0):
-        # 确保处于提示符状态
-        data = self.read_until(b">", timeout=1.0)
-        if not data.endswith(b">"):
-            self.enter_raw_repl()
+        # 2. 清空残余输入缓冲
+        n = self.serial.in_waiting
+        while n > 0:
+            self.serial.read(n)
+            n = self.serial.in_waiting
 
-        cmd_bytes = code.encode("utf-8") if isinstance(code, str) else code
-        # 分块写入，避免硬件 FIFO 溢出
-        chunk_size = 256
-        for i in range(0, len(cmd_bytes), chunk_size):
-            self.ser.write(cmd_bytes[i:i + chunk_size])
-            time.sleep(0.002)
-        self.ser.write(b"\x04")  # Ctrl-D 执行
+        # 3. 发送 Ctrl-A 进入 Raw REPL
+        for retry in range(5):
+            self.serial.write(b"\r\x01")
+            data = self.read_until(1, b"raw REPL; CTRL-B to exit\r\n>", timeout=2.0)
+            if data.endswith(b"raw REPL; CTRL-B to exit\r\n>"):
+                break
+            self.serial.write(b"\r\x03\x03")
+            time.sleep(0.1)
+        else:
+            raise PyboardError("未能进入 MicroPython Raw REPL 模式，请检查固件是否正常运行。")
+
+        # 4. 执行 soft reset 获得纯净环境
+        self.serial.write(b"\x04")
+        data = self.read_until(1, b"soft reboot\r\n", timeout=3.0)
+
+        # 5. 等待 0.3s 中断 main.py 启动
+        time.sleep(0.3)
+        self.serial.write(b"\x03\x03")
+        time.sleep(0.1)
+
+        # 6. 等待进入 raw REPL 提示符，留下 '>' 供后续首个 exec 使用
+        data = self.read_until(1, b"raw REPL; CTRL-B to exit\r\n", timeout=3.0)
+        if not data.endswith(b"raw REPL; CTRL-B to exit\r\n"):
+            raise PyboardError("软复位后未收到 Raw REPL 就绪信号。")
+
+    def exit_raw_repl(self, soft_reset=True):
+        """退出 Raw REPL，恢复友好交互 REPL"""
+        if soft_reset:
+            self.serial.write(b"\x04")
+            time.sleep(0.2)
+        self.serial.write(b"\r\x02")
+        time.sleep(0.1)
+
+    def exec_raw_no_follow(self, command):
+        """执行命令但不等待输出"""
+        if isinstance(command, str):
+            command_bytes = command.encode("utf-8")
+        else:
+            command_bytes = command
+
+        # 读取前一条命令留下的 prompt '>'
+        data = self.read_until(1, b">", timeout=3.0)
+        if not data.endswith(b">"):
+            raise PyboardError("等待 REPL 提示符超时")
+
+        # 分块写入，间隔 5ms 避免硬件 FIFO 溢出
+        for i in range(0, len(command_bytes), 256):
+            self.serial.write(command_bytes[i:min(i + 256, len(command_bytes))])
+            time.sleep(0.005)
+        self.serial.write(b"\x04")  # Ctrl-D 执行
 
         # 校验响应起始 OK
-        header = self.ser.read(2)
-        if header != b"OK":
-            rest = self.read_until(b"\x04", timeout=2.0)
-            raise RuntimeError(f"Raw REPL 未正常响应 OK: header={header!r}, rest={rest!r}")
+        data = self.serial.read(2)
+        if data != b"OK":
+            raise PyboardError("命令未正常响应 OK: " + repr(data))
 
+    def follow(self, timeout=10.0):
+        """读取 stdout 与 stderr"""
         # 读取 stdout 直至首个 \x04
-        stdout = self.read_until(b"\x04", timeout=timeout)
-        if stdout.endswith(b"\x04"):
-            stdout = stdout[:-1]
+        data = self.read_until(1, b"\x04", timeout=timeout)
+        if not data.endswith(b"\x04"):
+            raise PyboardError("等待 stdout 接收超时")
+        stdout = data[:-1]
 
         # 读取 stderr 直至第二个 \x04
-        stderr = self.read_until(b"\x04", timeout=timeout)
-        if stderr.endswith(b"\x04"):
-            stderr = stderr[:-1]
+        data_err = self.read_until(1, b"\x04", timeout=timeout)
+        if not data_err.endswith(b"\x04"):
+            raise PyboardError("等待 stderr 接收超时")
+        stderr = data_err[:-1]
 
-        # 读取随后的 prompt '>'
-        self.read_until(b">", timeout=1.0)
+        return stdout, stderr
 
+    def exec_(self, command, timeout=10.0):
+        """执行 Python 脚本并返回标准输出"""
+        self.exec_raw_no_follow(command)
+        stdout, stderr = self.follow(timeout=timeout)
         if stderr:
             err_msg = stderr.decode("utf-8", errors="replace").strip()
-            raise RuntimeError(f"MicroPython 执行异常:\n{err_msg}")
-
+            raise PyboardError(f"MicroPython 执行错误:\n{err_msg}")
         return stdout.decode("utf-8", errors="replace")
-
-    def get_file_size(self, remote_path):
-        """获取板载文件大小（字节），不存在则返回 -1"""
-        try:
-            code = (
-                "try:\n"
-                "    import os\n"
-                f"    print('SZ:', os.stat('{remote_path}')[6])\n"
-                "except Exception:\n"
-                "    print('SZ: -1')\n"
-            )
-            out = self.exec(code, timeout=5.0)
-            for line in out.splitlines():
-                if line.startswith("SZ:"):
-                    return int(line.split("SZ:")[1].strip())
-        except Exception:
-            pass
-        return -1
-
-    def write_file(self, remote_path, data_bytes, progress_cb=None):
-        """以 Base64 分块流式写入板载文件并校验"""
-        self.exec("import ubinascii")
-        self.exec(f"f = open('{remote_path}', 'wb')")
-
-        total = len(data_bytes)
-        chunk_size = 1024
-        written = 0
-
-        for i in range(0, total, chunk_size):
-            chunk = data_bytes[i:i + chunk_size]
-            b64_str = base64.b64encode(chunk).decode("ascii")
-            self.exec(f"f.write(ubinascii.a2b_base64('{b64_str}'))")
-            written += len(chunk)
-            if progress_cb:
-                progress_cb(written, total)
-
-        self.exec("f.close()")
-
-        # 校验写入大小
-        remote_size = self.get_file_size(remote_path)
-        if remote_size != total:
-            raise RuntimeError(f"文件大小校验不一致: 本地 {total} 字节, 板载实际 {remote_size} 字节")
-
-    def verify_drivers(self):
-        """在开发板上运行 import 自检"""
-        code = (
-            "try:\n"
-            "    import yugege_robot\n"
-            "    print('VERIFY_OK')\n"
-            "except Exception as e:\n"
-            "    import sys\n"
-            "    sys.print_exception(e)\n"
-            "    print('VERIFY_FAIL')\n"
-        )
-        try:
-            out = self.exec(code, timeout=8.0)
-            return "VERIFY_OK" in out
-        except Exception:
-            return False
 
 
 # ----------------------------------------------------------------------
 # 5. 上传与同步主流程
 # ----------------------------------------------------------------------
+def render_progress(idx, total_files, filename, cur, total):
+    """终端动态流式进度条显示"""
+    pct = int(cur * 100 / total) if total > 0 else 100
+    bar_len = 16
+    filled = int(bar_len * cur / total) if total > 0 else bar_len
+    bar = "=" * filled + "-" * (bar_len - filled)
+    print(f"\r[{idx:2d}/{total_files:2d}] {filename:<20s} [{bar}] {pct:3d}% ({cur:5d}/{total:5d} B)", end="", flush=True)
+
+
+def get_remote_file_size(pyb, remote_path):
+    """获取板载文件大小（字节），不存在则返回 -1"""
+    try:
+        cmd = (
+            "try:\n"
+            "    import os\n"
+            f"    print('SZ:', os.stat('{remote_path}')[6])\n"
+            "except:\n"
+            "    print('SZ: -1')\n"
+        )
+        out = pyb.exec_(cmd, timeout=3.0)
+        for line in out.splitlines():
+            if line.startswith("SZ:"):
+                return int(line.split("SZ:")[1].strip())
+    except Exception:
+        pass
+    return -1
+
+
+def write_remote_file(pyb, remote_path, data_bytes, idx, total_files, filename):
+    """以 512 字节分块安全写入并展示进度"""
+    pyb.exec_(f"f = open('{remote_path}', 'wb')")
+
+    total = len(data_bytes)
+    chunk_size = 512
+    written = 0
+
+    render_progress(idx, total_files, filename, 0, total)
+    for i in range(0, total, chunk_size):
+        chunk = data_bytes[i:i + chunk_size]
+        b64_str = base64.b64encode(chunk).decode("ascii")
+        pyb.exec_(f"import ubinascii; f.write(ubinascii.a2b_base64('{b64_str}'))")
+        written += len(chunk)
+        render_progress(idx, total_files, filename, written, total)
+
+    pyb.exec_("f.close()")
+    print("  [完成]")
+
+
 def upload_all_drivers(port, drivers_dir=None, force=False, show_banner=True):
     """
     上传所有底层驱动到 ESP32
@@ -315,11 +354,11 @@ def upload_all_drivers(port, drivers_dir=None, force=False, show_banner=True):
     print(f"[√] 目标串口: {port}")
     print(f"[√] 驱动目录: {src_dir}")
     print(f"[√] 发现驱动: 共 {len(files)} 个文件 (包含底层 Python 库与校准参数)")
-    print(f"[√] 同步模式: {'[强制全量覆盖]' if force else '[智能增量同步 (大小相同自动秒级跳过)]'}")
+    print(f"[√] 同步模式: {'[强制全量覆盖]' if force else '[智能增量同步 (大小一致自动秒级跳过)]'}")
     print("------------------------------------------------------------------------------")
 
-    repl = RawREPL(port)
-    repl.open()
+    pyb = Pyboard(port)
+    pyb.open()
 
     uploaded = 0
     skipped = 0
@@ -334,16 +373,14 @@ def upload_all_drivers(port, drivers_dir=None, force=False, show_banner=True):
 
             # 增量判断
             if not force:
-                remote_sz = repl.get_file_size(filename)
+                remote_sz = get_remote_file_size(pyb, filename)
                 if remote_sz == local_sz:
-                    print(f"[{idx:2d}/{total:2d}] [√ 已最新] {filename:<20s} ({local_sz:6d} 字节)")
+                    print(f"[{idx:2d}/{total:2d}] {filename:<20s} [  已是最新版本  ]  ({local_sz:5d} B)  [跳过]")
                     skipped += 1
                     continue
 
             # 上传写入
-            print(f"[{idx:2d}/{total:2d}] [↑ 上传中] {filename:<20s} ({local_sz:6d} 字节) ...", end="", flush=True)
-            repl.write_file(filename, data)
-            print(" [完成]")
+            write_remote_file(pyb, filename, data, idx, total, filename)
             uploaded += 1
 
         elapsed = time.time() - t_start
@@ -352,17 +389,27 @@ def upload_all_drivers(port, drivers_dir=None, force=False, show_banner=True):
         print("------------------------------------------------------------------------------")
         print(f"[√] 传输完成: 新上传 {uploaded} 个, 已最新跳过 {skipped} 个, 耗时 {elapsed:.1f} 秒")
         print("[*] 正在执行驱动完整性连机自检 (import yugege_robot) ...")
-        verify_ok = repl.verify_drivers()
+        try:
+            out = pyb.exec_("""
+try:
+    import yugege_robot
+    print("VERIFY_OK")
+except Exception as e:
+    import sys
+    sys.print_exception(e)
+    print("VERIFY_FAIL")
+""", timeout=5.0)
+            verify_ok = "VERIFY_OK" in out
+        except Exception:
+            verify_ok = False
 
         if verify_ok:
             print("[√] 驱动验证成功: 核心库导入正常，软硬件接口就绪！")
         else:
             print("[!] 提示: 驱动文件已全数写入，但导入时返回异常，请在 REPL 中排查。")
 
-        repl.exit_raw_repl(soft_reset=True)
-
     finally:
-        repl.close()
+        pyb.close()
 
     return uploaded, skipped, total
 

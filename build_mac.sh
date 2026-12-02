@@ -46,14 +46,26 @@ echo "=== [3/6] 同步必要子模块 ==="
 git submodule update --init --recursive lib/lv_bindings
 git submodule update --init --recursive lib/berkeley-db-1.xx
 
+apply_patch_idempotent() {
+    local patch_file="$1"
+    if [ ! -f "$patch_file" ]; then
+        return 0
+    fi
+    if git apply --reverse --check --whitespace=nowarn "$patch_file" >/dev/null 2>&1; then
+        echo "补丁已应用，跳过: $(basename "$patch_file")"
+    elif git apply --check --whitespace=nowarn "$patch_file" >/dev/null 2>&1; then
+        git apply --whitespace=nowarn "$patch_file"
+        echo "已应用补丁: $(basename "$patch_file")"
+    else
+        echo "错误: 补丁 $(basename "$patch_file") 无法干净应用，请检查工作区冲突！"
+        return 1
+    fi
+}
+
 echo "=== [4/6] 应用补丁 (Apple Silicon 兼容 + 释放GPIO19/20 + S3驱动适配) ==="
-if [ -f "${SCRIPT_DIR}/board_patch/lv_micropython.patch" ]; then
-    git apply --whitespace=nowarn "${SCRIPT_DIR}/board_patch/lv_micropython.patch" || true
-fi
+apply_patch_idempotent "${SCRIPT_DIR}/board_patch/lv_micropython.patch"
 if [ -f "${SCRIPT_DIR}/board_patch/lv_bindings.patch" ]; then
-    cd lib/lv_bindings
-    git apply --whitespace=nowarn "${SCRIPT_DIR}/board_patch/lv_bindings.patch" || true
-    cd ../..
+    (cd lib/lv_bindings && apply_patch_idempotent "${SCRIPT_DIR}/board_patch/lv_bindings.patch")
 fi
 
 # 同步公共代码与板级目标
@@ -87,6 +99,8 @@ mkdir -p "$DIST_WIN" "$DIST_MAC"
 
 for BOARD in "${BOARDS_TO_BUILD[@]}"; do
     echo ">>> 开始编译板型: ${BOARD} ..."
+    # 强制清理旧的 mpversion.h，确保每次增量编译都刷新为当天编译日期 (MICROPY_BUILD_DATE)
+    rm -f "ports/esp32/build-${BOARD}/genhdr/mpversion.h"
     make -C ports/esp32 BOARD="${BOARD}" submodules
     make -C ports/esp32 BOARD="${BOARD}" -j$(sysctl -n hw.ncpu)
     

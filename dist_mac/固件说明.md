@@ -11,7 +11,7 @@
 | **基础内核** | `lv_micropython` (release/v8) | 对齐官方稳定版，MicroPython v1.19.1 内核 |
 | **全硬件 PSRAM 适配** | **N8R8 (8MB OPI)**：`CONFIG_SPIRAM_MODE_OCT=y`<br>**N8R16 (16MB OPI)**：`CONFIG_SPIRAM_MODE_OCT=y`<br>**N8R2 (2MB QSPI)**：`CONFIG_SPIRAM_MODE_QUAD=y` | 提供三套专属固件：<br>1. **N8R8 版**：满血挂载 **8.2MB (8,194,064 Bytes)** 独立堆空间；<br>2. **N8R16 版**：满血挂载 **16MB (16,777,216 Bytes)** 独立堆空间；<br>3. **N8R2 版**：满血挂载 **2.0MB (2,049,088 Bytes)** 独立堆空间，彻底根治 `MemoryError` |
 | **GUI 引擎** | **LVGL v8.3.x** | 原生 C 绑定，语法 **100% 兼容 [sim.lvgl.io](https://sim.lvgl.io)** |
-| **硬件编码器** | **4路硬件 PCNT 编码器** (`machine.Encoder`) | 内置 PCNT 硬件单元（Unit 0~3），4倍频正交解码，64位连续累加，专为 4WD 麦克纳姆轮高速电机设计 |
+| **硬件编码器** | **4路硬件 PCNT 编码器** (`machine.Encoder` / `Counter`) | 内置 PCNT 硬件单元（Unit 0~3），4倍频正交解码，64位连续累加；支持软复位自动释放、`__del__` GC 回收与同会话安全接管，彻底消除 `PCNT unit already used` 冲突 |
 | **特殊引脚支持** | **GPIO 46 作为 PCNT 输入** | 适配 GPIO46 (Input-only Strapping 引脚)，GPIO Matrix 硬件直通计数，无需软件中断 |
 | **中断越界修复** | **全量 GPIO 0~48 软硬件中断** | 修复官方经典 40 引脚数组限制，扩展至 `SOC_GPIO_PIN_COUNT=49`，彻底消除 GPIO >= 40 (`Pin.irq()`) 踩踏 VFS 崩溃 Bug |
 | **适用芯片** | **ESP32-S3** (Dual-Core Xtensa LX7) | 完美支持各类 ESP32-S3 双 USB 接口开发板（覆盖 N8R8、N8R16、N16R8 及 N8R2 等全系型号） |
@@ -163,4 +163,43 @@ scr = lv.scr_act()
 label = lv.label(scr)
 label.set_text("ESP32-S3 LVGL 8.3 + PSRAM + PCNT")
 label.center()
+```
+
+---
+
+## 更新日志与 PCNT 生命周期可靠性说明
+
+### 2026-12-02：硬件 PCNT 软复位释放、GC Finaliser 与同会话接管修复
+1. **软复位自动清理 PCNT（消除 `RuntimeError: PCNT unit already used`）**：
+   - 在 `ports/esp32/main.c` 的 `soft_reset_exit` 阶段（`gc_sweep_all()` 之前，与 `machine_timer_deinit_all()` 同阶段）调用 `machine_encoder_deinit_all()`，确保 Thonny / Mixly 上传触发 `MPY: soft reboot`、`Ctrl+D` 或 `machine.soft_reset()` 后自动停用并释放全部 PCNT Unit 与中断句柄。
+2. **启用 GC Finaliser（`m_new_obj_with_finaliser`）**：
+   - `machine.Encoder` 与 `machine.Counter` 改为通过 `m_new_obj_with_finaliser` 分配对象，执行 `del enc; gc.collect()` 或软复位回收时会自动触发 `__del__` -> `deinit()` 释放硬件单元。
+3. **纯软件预校验与同会话安全接管**：
+   - 构造阶段先完成 `unit` 范围、Pin 合法性、`edge`/`phases`/`filter_ns` 等纯软件校验；校验全部通过后，若同一会话内该 `unit` 仍被旧对象占用，先安全 `pcnt_deinit` 旧对象（将旧对象 `unit` 置 `-1`）再配置硬件接管。
+   - 若新参数校验失败，直接抛异常而不影响旧对象与正在运行的硬件单元；对已 `deinit()` 或被接管的旧对象调用 `.id()` 返回 `-1`，调用 `value()` / `filter_ns()` / `pause()` / `resume()` / `status()` 统一抛出 `ValueError`，并对 ISR 与 `deinit` 共享状态增加临界区保护。
+4. **开机版本标识升级（`v1.1`）与编译日期自动刷新**：
+   - 更新三板型 `MICROPY_HW_BOARD_NAME` 开机标识：
+     - `GENERIC_S3_N8R8`：`YugegeRobot S3-N8R8 v1.1 (LVGL8.3/PCNT)`
+     - `GENERIC_S3_N8R16`：`YugegeRobot S3-N8R16 v1.1 (LVGL8.3/PCNT)`
+     - `GENERIC_S3_N8R2`：`YugegeRobot S3-N8R2 v1.1 (LVGL8.3/PCNT)`
+   - 在 `build_mac.sh` 编译各板型前自动清理 `genhdr/mpversion.h`，确保每次增量编译都能刷新当天编译日期（`MICROPY_BUILD_DATE`，例如 `2026-12-02`）。
+
+### 软复位与同会话接管快速验证：
+```python
+import gc
+from machine import Encoder
+
+# 1. del + gc.collect() 释放测试
+e = Encoder(0, 12, 13, phases=4, filter_ns=1000)
+del e
+gc.collect()
+e = Encoder(0, 12, 13, phases=4, filter_ns=1000)
+
+# 2. 同会话重复创建安全接管与失效对象保护
+e_new = Encoder(0, 12, 13, phases=4, filter_ns=1000)
+print("旧对象 id():", e.id(), "新对象 id():", e_new.id())  # 预期: -1 与 0
+# e.value() -> 预期抛出 ValueError: PCNT unit deinitialized
+
+# 3. 连续 Ctrl+D 软复位 (无需手动 deinit()) 后重建 4 路编码器 (含 GPIO46)
+# Encoder(0, 12, 13); Encoder(1, 46, 9); Encoder(2, 17, 18); Encoder(3, 6, 7)
 ```

@@ -43,7 +43,7 @@ typedef struct _mp_pcnt_obj_t {
     mp_obj_t handler_zero;
     mp_obj_t handler_roll_over;
     mp_obj_t handler_roll_under;
-    uint32_t event_status;
+    volatile uint32_t event_status;
 
     int filter;
     enum edge_bit_mask edge;

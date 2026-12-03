@@ -18,11 +18,15 @@ try:
     from machine import Pin, PWM
     _HAS_MACHINE = True
 except ImportError:
+    machine = None
+    Pin = None
+    PWM = None
     _HAS_MACHINE = False
 try:
-    import _thread
+    from machine import Encoder as _MachineEncoder
 except ImportError:
-    _thread = None
+    _MachineEncoder = None
+Encoder = _MachineEncoder
 from config import (MODE_SINGLE, MODE_ENCODER_BALANCE, MODE_IMU_BALANCE, MODE_ROTATE, MODE_ORBIT, MODE_S_PATH, MODE_SINE_WAVE, MODE_V_OMEGA, MODE_GOTO, MODE_MEC_RUN, MODE_MEC_DRIVE, MODE_MEC_NAV, MODE_MEC_LINE, MODE_MEC_CONT, MODE_MEC_ORBIT, MODE_MEC_SPIRAL, MODE_MEC_INFINITY, MODE_MEC_FIELD,
                     M1_ENC_A, M1_ENC_B, M2_ENC_A, M2_ENC_B, M3_ENC_A, M3_ENC_B,
                     M4_ENC_A, M4_ENC_B, DM1_IN1, DM1_IN2, DM2_IN1, DM2_IN2,
@@ -54,12 +58,30 @@ _PIN_TO_PCNT_UNIT = {
     (6, 7):   3, (7, 6):   3,  # M4 (右前) -> Unit 3
 }
 
+# 模块级活跃 PCNT Unit 注册表: unit(int) -> _Encoder，防止同会话重入报 PCNT unit already used
+_ACTIVE_PCNT_ENCODERS = {}
+
+
+def _resolve_hw_encoder_cls():
+    """获取硬件 PCNT Encoder 类，兼容运行期注入与 Mock。"""
+    if Encoder is not None:
+        return Encoder
+    if machine is not None and hasattr(machine, 'Encoder'):
+        return machine.Encoder
+    try:
+        from machine import Encoder as _Enc
+        return _Enc
+    except Exception:
+        return None
+
+
 # 说明：编码器计数驱动：ESP32-S3 硬件 PCNT 正交编码器 (向下兼容软件四倍频)
 class _Encoder(object):
     """ESP32-S3 硬件 PCNT 正交编码器 (4倍频硬件计数，0% CPU，0 丢步)"""
 
     def __init__(self, pin_a, pin_b, unit=None):
         self._hw_enc = None
+        self._unit = None
         self._soft_count = 0
         self.prev = 0
         self._a = None
@@ -72,15 +94,27 @@ class _Encoder(object):
 
         # 优先使用定制固件的 ESP32-S3 硬件 PCNT 编码器 (machine.Encoder)
         if unit is not None:
+            unit = int(unit)
+            prev_enc = _ACTIVE_PCNT_ENCODERS.get(unit)
+            if prev_enc is not None and prev_enc is not self:
+                try:
+                    prev_enc.deinit()
+                except Exception:
+                    pass
             try:
-                from machine import Encoder
+                enc_cls = _resolve_hw_encoder_cls()
+                if enc_cls is None:
+                    raise ImportError("machine.Encoder unavailable")
                 # Unit 0~3, phases=4 (4倍频正交), filter_ns=1000ns 硬件去抖
-                self._hw_enc = Encoder(unit, pin_a, pin_b, phases=4, filter_ns=1000)
+                self._hw_enc = enc_cls(unit, pin_a, pin_b, phases=4, filter_ns=1000)
                 self._hw_enc.value(0)
+                self._unit = unit
+                _ACTIVE_PCNT_ENCODERS[unit] = self
                 return
             except Exception as e:
                 print("[_Encoder] 硬件 PCNT Unit %s 初始化回退软中断:" % unit, e)
                 self._hw_enc = None
+                self._unit = None
 
         # 软件四倍频降级备用逻辑 (新固件已具备 49 根全量引脚安全保护)
         try:
@@ -94,6 +128,12 @@ class _Encoder(object):
         except Exception:
             self._a = None
             self._b = None
+
+    def __del__(self):
+        try:
+            self.deinit()
+        except Exception:
+            pass
 
     # 功能：编码器中断服务：状态机四倍频累加计数
     def _irq(self, pin):
@@ -131,6 +171,126 @@ class _Encoder(object):
         else:
             self._soft_count = 0
 
+    # 功能：释放编码器资源（用于热重配引脚与同会话 PCNT 回收）
+    def deinit(self):
+        if getattr(self, '_hw_enc', None) is not None:
+            try:
+                self._hw_enc.deinit()
+            except Exception:
+                pass
+            self._hw_enc = None
+        unit = getattr(self, '_unit', None)
+        if unit is not None:
+            try:
+                if _ACTIVE_PCNT_ENCODERS.get(unit) is self:
+                    _ACTIVE_PCNT_ENCODERS.pop(unit, None)
+            except Exception:
+                pass
+            self._unit = None
+        for p in (getattr(self, '_a', None), getattr(self, '_b', None)):
+            if p is not None:
+                try:
+                    p.irq(handler=None)
+                except Exception:
+                    pass
+        self._a = None
+        self._b = None
+
+
+class DRV8837Motor(object):
+    """
+    单个 DRV8837 直流电机驱动类（支持 01 正转 / 10 反转 / 11 刹车 / 00 滑行）。
+    默认启用慢衰减 PWM（01/11 或 10/11 切换），低压供电下低速转矩更稳。
+    """
+
+    def __init__(self, in1_pin, in2_pin, direction=1, freq=PWM_FREQ, slow_decay=True, pwm_factory=None):
+        self.in1_pin = int(in1_pin)
+        self.in2_pin = int(in2_pin)
+        self.direction = 1 if int(direction) >= 0 else -1
+        self.freq = int(freq)
+        self.slow_decay = bool(slow_decay)
+        self._last_pct = 0.0
+        self._mode = "coast"
+        self._duty1 = 0
+        self._duty2 = 0
+        self._pwm1 = None
+        self._pwm2 = None
+
+        if pwm_factory is not None:
+            self._pwm1 = pwm_factory(self.in1_pin, self.freq)
+            self._pwm2 = pwm_factory(self.in2_pin, self.freq)
+        elif _HAS_MACHINE:
+            self._pwm1 = PWM(Pin(self.in1_pin), freq=self.freq, duty_u16=0)
+            self._pwm2 = PWM(Pin(self.in2_pin), freq=self.freq, duty_u16=0)
+
+        self.coast()
+
+    def _set_duty(self, d1, d2):
+        d1 = int(_clamp(d1, 0, 65535))
+        d2 = int(_clamp(d2, 0, 65535))
+        self._duty1 = d1
+        self._duty2 = d2
+        if self._pwm1 is not None:
+            try:
+                self._pwm1.duty_u16(d1)
+            except Exception:
+                pass
+        if self._pwm2 is not None:
+            try:
+                self._pwm2.duty_u16(d2)
+            except Exception:
+                pass
+
+    def set_speed(self, pct):
+        """设置电机速度百分比 (-100.0 ~ +100.0)，0 时进入 coast(00)。"""
+        pct = _clamp(float(pct), -100.0, 100.0)
+        self._last_pct = pct
+        effective = pct * self.direction
+
+        if abs(effective) < 1e-6:
+            self.coast()
+            return
+
+        duty = int(abs(effective) / 100.0 * 65535)
+        if self.slow_decay:
+            if effective > 0:
+                self._mode = "01"
+                self._set_duty(65535 - duty, 65535)
+            else:
+                self._mode = "10"
+                self._set_duty(65535, 65535 - duty)
+        else:
+            if effective > 0:
+                self._mode = "01"
+                self._set_duty(0, duty)
+            else:
+                self._mode = "10"
+                self._set_duty(duty, 0)
+
+    def brake(self):
+        """11 刹车（H 桥短路制动）。"""
+        self._last_pct = 0.0
+        self._mode = "brake"
+        self._set_duty(65535, 65535)
+
+    def coast(self):
+        """00 滑行停止（高阻态）。"""
+        self._last_pct = 0.0
+        self._mode = "coast"
+        self._set_duty(0, 0)
+
+    def deinit(self):
+        """安全释放 PWM 资源。"""
+        self.coast()
+        for p in (self._pwm1, self._pwm2):
+            if p is not None:
+                try:
+                    p.deinit()
+                except Exception:
+                    pass
+        self._pwm1 = None
+        self._pwm2 = None
+
 
 # 说明：电机 Mixin：开环 PWM+DIR 与闭环 PID（含后台 100Hz PID 线程）
 class MotorMixin(object):
@@ -163,28 +323,6 @@ class MotorMixin(object):
         self._dir_locked = [False] * 7
         self._last_enc = [0] * 7
         self._speed_scale = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-
-    # 功能：启动后台 PID 线程（守护线程，约 100Hz）
-    def _startPidThread(self):
-        if self._pid_thread_started:
-            return
-        self._pid_thread_started = True
-        if _thread:
-            try:
-                _thread.start_new_thread(self._pidLoop, ())
-                self._thread_ok = True
-            except Exception as e:
-                self._thread_ok = False
-                print('[S3R] pid thread failed:', e)
-
-    # 功能：PID 线程循环：约 10ms 周期加锁调用 _updatePID()
-    def _pidLoop(self):
-        while True:
-            try:
-                self._updatePID()
-            except Exception:
-                pass
-            time.sleep_ms(10)
 
     # 功能：设置电机最小启动占空比（低于此值直接输出该值）
     def setMinStartSpeed(self, speed):
@@ -252,11 +390,18 @@ class MotorMixin(object):
             self.encoders[idx].clear()
 
     # 功能：一次设置 4 个电机的方向修正系数
-    def setMotorDir(self, m1, m2, m3, m4):
+    def setMotorDir(self, m1, m2, m3=1, m4=1):
         self.motorDir[1] = int(m1)
         self.motorDir[2] = int(m2)
         self.motorDir[3] = int(m3)
         self.motorDir[4] = int(m4)
+
+    # 功能：一次设置 4 个编码器的方向修正系数 (1 或 -1)
+    def setEncoderInvert(self, e1, e2, e3=1, e4=1):
+        self._encoder_invert[1] = -1 if int(e1) < 0 else 1
+        self._encoder_invert[2] = -1 if int(e2) < 0 else 1
+        self._encoder_invert[3] = -1 if int(e3) < 0 else 1
+        self._encoder_invert[4] = -1 if int(e4) < 0 else 1
 
     # 功能：写指定电机某通道 PWM 占空比（限幅+最小启动速度；断电保护时清 PWM）
     def _setDuty(self, idx, channel, value):
@@ -339,14 +484,9 @@ class MotorMixin(object):
         self.mode = MODE_SINGLE
         self._navigating = False
 
-    # 功能：底盘是否仍在动作中（PID 线程运行即 True）
+    # 功能：底盘是否仍在动作中
     def isChassisMoving(self):
-        # 没有 _thread 时：靠这里的节流调用驱动闭环，保证阻塞/等待逻辑仍能推进
-        if self._inited and not self._thread_ok:
-            if _elapsed(self._last_inline_tick) >= 10:
-                self._last_inline_tick = _now()
-                self._updatePID()
-        if self._navigating:
+        if getattr(self, '_navigating', False):
             return True
         for i in range(1, 7):
             if self._is_moving[i]:
@@ -709,11 +849,4 @@ class MotorMixin(object):
             self._brakeMotor(i)
         else:
             self._applyPWM(i, int(_clamp(smoothed * self.motorDir[i], -SPEED_MAX, SPEED_MAX)))
-
-    # 功能：PID 线程每周期入口：里程计更新→底盘逻辑分发→逐电机计算 PWM
-    def _updatePID(self):
-        self._updateOdometry()
-        self._updateChassisLogic()
-        for i in range(1, 5):
-            self._computeMotorPID(i)
 

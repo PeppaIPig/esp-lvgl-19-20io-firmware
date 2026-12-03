@@ -6,6 +6,8 @@ color_mixin.py —— ESP32-S3 机器人 TCS34725 颜色识别 Mixin
 
 import time
 
+from _utils import resolve_i2c_bus, scan_i2c_addr
+
 try:
     from machine import Pin, I2C
 except ImportError:
@@ -27,10 +29,10 @@ class ColorMixin(object):
         self._color_led_pin = None
         self._color_last_result = None
 
-    def initColorSensor(self, sda=None, scl=None, led_pin=None):
+    def initColorSensor(self, sda=None, scl=None, led_pin=None, i2c=None, i2c_id=None):
         """
-        初始化 TCS34725 颜色传感器
-        若未指定 SDA/SCL，优先复用已初始化的 I2C 总线，或使用默认引脚 (SDA=20, SCL=19)
+        初始化 TCS34725 颜色传感器（先单次 scan() 确认 0x29 在线，未检测到则安全跳过）。
+        若未指定 SDA/SCL，优先复用已初始化的 I2C 总线，或使用默认引脚 (SDA=20, SCL=19)。
         """
         if hasattr(self, '_ensure'):
             self._ensure()
@@ -38,75 +40,58 @@ class ColorMixin(object):
             self._init_color_state()
 
         if color_sensor is None:
-            print("[ColorSensor] color_sensor 驱动未就绪")
+            print("[ColorSensor] color_sensor 驱动未就绪，跳过初始化")
+            self._color_inited = False
+            self._color_i2c = None
             return False
 
-        # 确定 I2C 实例
-        i2c_obj = None
+        bus_id = int(i2c_id) if i2c_id is not None else int(getattr(self, '_i2c_id', 0))
+        sda_pin = int(sda) if sda is not None else int(getattr(self, 'i2c_sda', 20))
+        scl_pin = int(scl) if scl is not None else int(getattr(self, 'i2c_scl', 19))
 
-        # 1. 如果用户明确传入了引脚
-        if sda is not None and scl is not None and I2C is not None and Pin is not None:
-            try:
-                i2c_obj = I2C(0, scl=Pin(int(scl)), sda=Pin(int(sda)), freq=400000)
-            except Exception as e:
-                print("[ColorSensor] 创建指定 I2C 失败:", e)
+        try:
+            i2c_obj = resolve_i2c_bus(
+                self, bus_id, sda_pin, scl_pin,
+                i2c_cls=I2C, pin_cls=Pin, i2c_obj=i2c, freq=400000,
+            )
+        except Exception as e:
+            print("[ColorSensor] 创建 I2C%d 失败，跳过初始化:" % bus_id, e)
+            self._color_inited = False
+            self._color_i2c = None
+            return False
 
-        # 2. 尝试复用主控已有 I2C (例如 MPU 已建立在 20, 19 总线上)
-        # 2. 检查现有机器人实例是否已有可用的 I2C 句柄 (如 OLED 或 MPU 已探测并建立的通道)
         if i2c_obj is None:
-            if hasattr(self, 'i2c') and self.i2c is not None:
-                i2c_obj = self.i2c
-            elif hasattr(self, 'mpu') and self.mpu is not None and hasattr(self.mpu, 'i2c'):
-                i2c_obj = self.mpu.i2c
-            elif hasattr(self, '_i2c') and self._i2c is not None:
-                i2c_obj = self._i2c
-
-        # 3. 若已有 I2C 句柄，优先在现有总线上扫描
-        if i2c_obj is not None:
-            try:
-                if 0x29 in i2c_obj.scan():
-                    self._color_i2c = i2c_obj
-                    self._color_led_pin = led_pin
-                    ok = color_sensor.tcs34725_init(self._color_i2c, led_pin=led_pin)
-                    self._color_inited = ok
-                    if ok:
-                        print("[ColorSensor] TCS34725 初始化成功")
-                    return ok
-            except Exception:
-                pass
-
-        # 4. 自动探测引脚 (统一与 MPU 陀螺仪一致：首选 SDA=20, SCL=19；备选 SDA=19, SCL=20)
-        found_i2c = None
-        if I2C is not None and Pin is not None:
-            pin_pairs = []
-            if sda is not None and scl is not None:
-                pin_pairs = [(int(sda), int(scl)), (int(scl), int(sda))]
-            else:
-                pin_pairs = [(20, 19), (19, 20)]
-
-            for cand_sda, cand_scl in pin_pairs:
-                try:
-                    cand_i2c = I2C(0, scl=Pin(cand_scl), sda=Pin(cand_sda), freq=400000)
-                    devs = cand_i2c.scan()
-                    if 0x29 in devs:
-                        found_i2c = cand_i2c
-                        break
-                except Exception:
-                    pass
-
-        if found_i2c is None:
+            print("[ColorSensor] I2C%d (SDA=%d, SCL=%d) 总线未就绪，跳过初始化" % (bus_id, sda_pin, scl_pin))
+            self._color_inited = False
+            self._color_i2c = None
             return False
 
-        self._color_i2c = found_i2c
+        devs, found = scan_i2c_addr(i2c_obj, 0x29)
+        if not found:
+            print("[ColorSensor] I2C%d (SDA=%d, SCL=%d) scan=%s 未检测到 0x29，跳过初始化" % (
+                bus_id, sda_pin, scl_pin, [hex(d) for d in devs]
+            ))
+            self._color_inited = False
+            self._color_i2c = None
+            return False
+
+        self._color_i2c = i2c_obj
         self._color_led_pin = led_pin
 
         try:
-            ok = color_sensor.tcs34725_init(self._color_i2c, led_pin=led_pin)
+            ok = bool(color_sensor.tcs34725_init(self._color_i2c, led_pin=led_pin))
             self._color_inited = ok
             if ok:
-                print("[ColorSensor] TCS34725 初始化成功")
+                print("[ColorSensor] TCS34725 初始化成功 (I2C%d SDA=%d SCL=%d)" % (bus_id, sda_pin, scl_pin))
+                if led_pin is not None and hasattr(self, '_sync_boot_cfg'):
+                    self._sync_boot_cfg()
+            else:
+                self._color_i2c = None
             return ok
         except Exception as e:
+            print("[ColorSensor] 初始化失败，已跳过:", e)
+            self._color_inited = False
+            self._color_i2c = None
             return False
 
     def detectColor(self):
@@ -191,6 +176,17 @@ class ColorMixin(object):
             print("[ColorSensor] 校准失败:", e)
             return False
 
+    def setColorWhiteBalance(self, kr=1.65, kg=1.0, kb=1.35, save=False, save_file="color_calib.json"):
+        """手动设置并可选保存 TCS34725 白平衡参数 (color_calib.json)"""
+        if color_sensor is None:
+            return False
+        try:
+            color_sensor.set_white_balance(float(kr), float(kg), float(kb), save=bool(save), save_file=save_file)
+            return True
+        except Exception as e:
+            print("[ColorSensor] 设置白平衡失败:", e)
+            return False
+
     def syncColorToRGB(self, brightness=0.2):
         """将当前识别到的颜色同步点亮到车身板载 WS2812 RGB 灯"""
         res = self.detectColor()
@@ -208,4 +204,5 @@ class ColorMixin(object):
     get_color_name = getColorName
     get_color_param = getColorParam
     calibrate_color_white = calibrateColorWhite
+    set_color_white_balance = setColorWhiteBalance
     sync_color_to_rgb = syncColorToRGB

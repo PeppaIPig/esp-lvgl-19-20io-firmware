@@ -162,11 +162,17 @@ def load_calibration(save_file="color_calib.json"):
     return False
 
 
-def set_white_balance(kr, kg, kb):
-    """手动设置白平衡因子"""
+def set_white_balance(kr, kg, kb, save=False, save_file="color_calib.json"):
+    """手动设置白平衡因子，可选持久化保存至 JSON 文件"""
     _wb_factors["kr"] = float(kr)
     _wb_factors["kg"] = float(kg)
     _wb_factors["kb"] = float(kb)
+    if save:
+        try:
+            with open(save_file, "w") as f:
+                json.dump(_wb_factors, f)
+        except Exception as e:
+            print("保存白平衡校准文件失败:", e)
 
 
 def rgb_to_hsv(r, g, b):

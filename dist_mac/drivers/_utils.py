@@ -54,3 +54,55 @@ def _wrap_deg(deg):
 # 说明：通用空对象：属性动态挂载（IMU 数据缓存容器）
 class _Obj(object):
     pass
+
+
+def resolve_i2c_bus(owner=None, bus_id=0, sda=None, scl=None, i2c_cls=None, pin_cls=None, i2c_obj=None, freq=400000):
+    """按 (bus_id, sda, scl) 复用已有 I2C 实例或单次创建并缓存，便于后续接入多路通道选通。"""
+    if i2c_obj is not None:
+        return i2c_obj
+
+    bus_id = int(bus_id)
+    sda_pin = int(sda) if sda is not None else None
+    scl_pin = int(scl) if scl is not None else None
+
+    if owner is not None and sda_pin is not None and scl_pin is not None:
+        buses = getattr(owner, '_i2c_buses', None)
+        if isinstance(buses, dict):
+            cached = buses.get(bus_id)
+            if cached is not None and cached[0] is not None and cached[1] == sda_pin and cached[2] == scl_pin:
+                return cached[0]
+        main_i2c = getattr(owner, 'i2c', None)
+        if (
+            main_i2c is not None
+            and getattr(owner, '_i2c_id', 0) == bus_id
+            and getattr(owner, 'i2c_sda', None) == sda_pin
+            and getattr(owner, 'i2c_scl', None) == scl_pin
+        ):
+            if not isinstance(buses, dict):
+                buses = {}
+                setattr(owner, '_i2c_buses', buses)
+            buses[bus_id] = (main_i2c, sda_pin, scl_pin)
+            return main_i2c
+
+    if i2c_cls is None or pin_cls is None or sda_pin is None or scl_pin is None:
+        return None
+
+    created = i2c_cls(bus_id, scl=pin_cls(scl_pin), sda=pin_cls(sda_pin), freq=int(freq))
+    if owner is not None:
+        buses = getattr(owner, '_i2c_buses', None)
+        if not isinstance(buses, dict):
+            buses = {}
+            setattr(owner, '_i2c_buses', buses)
+        buses[bus_id] = (created, sda_pin, scl_pin)
+    return created
+
+
+def scan_i2c_addr(i2c_obj, addr):
+    """单次扫描 I2C 总线，返回 (已应答地址列表, 目标地址是否存在)。"""
+    if i2c_obj is None:
+        return [], False
+    try:
+        devs = list(i2c_obj.scan() or ())
+    except Exception:
+        return [], False
+    return devs, (int(addr) in devs)

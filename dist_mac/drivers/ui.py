@@ -9,6 +9,7 @@ import sys
 _cur_mod = sys.modules[__name__]
 sys.modules['ui'] = _cur_mod
 for _sub in ['display', 'icons', 'gfx', 'sound', 'state', 'page', 'pages', 'boot', 'keys', 'app']:
+    setattr(_cur_mod, _sub, _cur_mod)
     sys.modules['ui.' + _sub] = _cur_mod
 
 
@@ -27,8 +28,20 @@ display.py —— SSD1306 128x64 + LVGL 8.3 单色显示驱动
 翻页动画不经过 LVGL：直接拿两屏 1bpp 快照按字节切片拼中间帧，一帧就是一次 I2C。
 """
 
-import lvgl as lv
-from machine import I2C, Pin
+try:
+    import lvgl as lv
+except ImportError:
+    lv = None
+try:
+    from machine import I2C, Pin
+except ImportError:
+    I2C = None
+    Pin = None
+try:
+    from _utils import resolve_i2c_bus, scan_i2c_addr
+except ImportError:
+    resolve_i2c_bus = None
+    scan_i2c_addr = None
 import time
 import gc
 
@@ -46,26 +59,52 @@ _INIT = (
 
 
 class Display(object):
-    def __init__(self, sda=20, scl=19, freq=400000, addr=ADDR, buf_rows=32):
+    @staticmethod
+    def probe(sda=20, scl=19, freq=400000, addr=ADDR, i2c=None, owner=None, i2c_id=0):
+        """单次 scan() 检测 OLED (0x3C) 是否在线；不反接引脚试探。"""
+        sda_pin = 20 if sda is None else int(sda)
+        scl_pin = 19 if scl is None else int(scl)
+        bus_id = int(i2c_id)
+        try:
+            if resolve_i2c_bus is not None:
+                i2c_obj = resolve_i2c_bus(
+                    owner, bus_id, sda_pin, scl_pin,
+                    i2c_cls=I2C, pin_cls=Pin, i2c_obj=i2c, freq=freq,
+                )
+            else:
+                i2c_obj = i2c if i2c is not None else (
+                    I2C(bus_id, sda=Pin(sda_pin), scl=Pin(scl_pin), freq=freq) if I2C and Pin else None
+                )
+        except Exception as e:
+            print("[OLED] 创建 I2C%d 失败，跳过初始化:" % bus_id, e)
+            return None, False
+
+        if i2c_obj is None:
+            print("[OLED] I2C%d (SDA=%d, SCL=%d) 总线未就绪，跳过初始化" % (bus_id, sda_pin, scl_pin))
+            return None, False
+
+        if scan_i2c_addr is not None:
+            devs, found = scan_i2c_addr(i2c_obj, addr)
+        else:
+            try:
+                devs = list(i2c_obj.scan() or ())
+            except Exception:
+                devs = []
+            found = int(addr) in devs
+
+        if not found:
+            print("[OLED] I2C%d (SDA=%d, SCL=%d) scan=%s 未检测到 0x%02X，跳过初始化" % (
+                bus_id, sda_pin, scl_pin, [hex(d) for d in devs], int(addr)
+            ))
+            return i2c_obj, False
+        return i2c_obj, True
+
+    def __init__(self, sda=20, scl=19, freq=400000, addr=ADDR, buf_rows=32, i2c=None, _prechecked=False):
         self.addr = addr
         sda = 20 if sda is None else int(sda)
         scl = 19 if scl is None else int(scl)
-        # 引脚自适应：优先尝试传入引脚，若未发现 OLED(0x3C) 则自动尝试反转 19/20
-        i2c = None
-        cand_pins = [(sda, scl), (scl, sda)]
-        for p_sda, p_scl in cand_pins:
-            try:
-                temp_i2c = I2C(0, sda=Pin(p_sda), scl=Pin(p_scl), freq=freq)
-                if addr in temp_i2c.scan():
-                    i2c = temp_i2c
-                    self.sda, self.scl = p_sda, p_scl
-                    break
-            except Exception:
-                pass
-        if i2c is None:
-            i2c = I2C(0, sda=Pin(sda), scl=Pin(scl), freq=freq)
-            self.sda, self.scl = sda, scl
-        self.i2c = i2c
+        self.sda, self.scl = sda, scl
+        self.available = False
         self.frames = bytearray(W * PAGES)      # SSD1306 页格式影子缓冲
         self.last_ms = time.ticks_ms()
         self.flush_count = 0
@@ -79,6 +118,19 @@ class Display(object):
         self.areas = []
         self.body_locked = False  # 详情页模式下锁定 Page 2..7，防止 LVGL 污染原生点阵字库
 
+        if _prechecked and i2c is not None:
+            self.i2c = i2c
+        else:
+            i2c_obj, ok = Display.probe(sda=sda, scl=scl, freq=freq, addr=addr, i2c=i2c)
+            self.i2c = i2c_obj
+            if not ok:
+                return
+
+        if lv is None:
+            print("[OLED] lvgl 模块不可用，跳过初始化")
+            return
+
+        self.available = True
         self.i2c.writeto(self.addr, b'\x00' + bytes(_INIT))
         self.clear()
         self.cmd(0xAF)         # 清空全黑后再开启显示，零乱码开机
@@ -128,6 +180,8 @@ class Display(object):
 
     # ---- 低层 ----
     def cmd(self, *args):
+        if not getattr(self, 'available', True) or self.i2c is None:
+            return
         self.i2c.writeto(self.addr, b'\x00' + bytes(args))
 
     def contrast(self, val):
@@ -143,12 +197,16 @@ class Display(object):
     def clear(self):
         for i in range(len(self.frames)):
             self.frames[i] = 0
+        if not getattr(self, 'available', True) or self.i2c is None:
+            return
         self.cmd(0x21, 0, W - 1, 0x22, 0, PAGES - 1)
         self.i2c.writeto(self.addr, b'\x40' + self.frames)
 
     def _push(self, p0, p1, fb):
         """一次事务发命令、一次事务发数据：每页单独发的话 8 页要 16 次 I2C，
         在这个板子上光事务开销就 50ms+，动画根本跑不动。"""
+        if not getattr(self, 'available', True) or self.i2c is None:
+            return
         try:
             self.i2c.writeto(self.addr, b'\x00\x21\x00\x7f\x22' + bytes((p0, p1)))
             self.i2c.writeto(self.addr, b'\x40' + fb[p0 * W:(p1 + 1) * W])
@@ -227,6 +285,8 @@ class Display(object):
 
     def tick(self, ms=None):
         """推一帧：必须先推进 LVGL 的内部 tick，否则定时器只跑一次"""
+        if not getattr(self, 'available', True) or lv is None:
+            return
         now = time.ticks_ms()
         if ms is None:
             ms = time.ticks_diff(now, self.last_ms)
@@ -252,6 +312,8 @@ class Display(object):
 
     def refresh_now(self):
         """同步把脏区全部画完（不等定时器）"""
+        if not getattr(self, 'available', True) or lv is None:
+            return
         lv.tick_inc(20)
         lv.timer_handler()
         try:
@@ -279,6 +341,8 @@ class Display(object):
         优化：非线性减速停靠 + 只推送变化的 Page 2..7（顶部状态栏保持不动），
         在 800kHz 下每帧仅需 ~9.8ms，8 步约 90ms 顺滑就位。
         """
+        if not getattr(self, 'available', True):
+            return
         out = bytearray(self.frames)
         out[0:2 * W] = b[0:2 * W]      # 顶部状态栏（前 16 行）直接就位
         for s in range(1, steps + 1):
@@ -341,7 +405,10 @@ icons.py —— 32x32 网格矢量图标（全部用矩形拼，不依赖字体�
     set      齿轮 / 设置
 """
 
-import lvgl as lv
+try:
+    import lvgl as lv
+except ImportError:
+    lv = None
 
 GRID = 30
 
@@ -912,8 +979,14 @@ page.py —— 卡片式页面模型（基于 MicroPython 原生 framebuf 8x8 �
 二级页面直接基于 framebuf 8x8 点阵字库极速渲染，像素级锐利、无反走样模糊、无内存碎片。
 """
 
-import framebuf
-import lvgl as lv
+try:
+    import framebuf
+except ImportError:
+    framebuf = None
+try:
+    import lvgl as lv
+except ImportError:
+    lv = None
 from ui.display import W, H
 
 TITLE_X, TITLE_Y, TITLE_W, TITLE_H = 26, 47, 76, 15
@@ -991,7 +1064,10 @@ boot.py —— 开机动画
 整个动画 1.4 秒；7 个页面在这期间构建（用户看不到那段耗时）。
 """
 
-import lvgl as lv
+try:
+    import lvgl as lv
+except ImportError:
+    lv = None
 import time
 from ui.display import W, H
 
@@ -1645,7 +1721,10 @@ KEY3 (GPIO 37) -> right (主菜单右滑 / 二级列表向下 / 参数增加)
 6. 开机动画响应：在播放开机动效期间按下任意键立刻跳过动画直接就位。
 """
 
-from machine import Pin
+try:
+    from machine import Pin
+except ImportError:
+    Pin = None
 import time
 
 
@@ -1724,7 +1803,10 @@ app.py —— 卡片轮播 UI 引擎
 按键：left / right / ok / ok_long / left_long（没装按键时从 REPL 注入）
 """
 
-import lvgl as lv
+try:
+    import lvgl as lv
+except ImportError:
+    lv = None
 import time
 import gc
 import _thread
@@ -1778,8 +1860,10 @@ def _lp(a, b, t):
 
 
 class App(object):
-    def __init__(self, sda=20, scl=19, key_pins=(35, 36, 37), flip=False):
-        self.disp = Display(sda=sda, scl=scl)
+    def __init__(self, sda=20, scl=19, key_pins=(35, 36, 37), flip=False, i2c=None, _prechecked=False):
+        self.disp = Display(sda=sda, scl=scl, i2c=i2c, _prechecked=_prechecked)
+        if not getattr(self.disp, 'available', True):
+            raise RuntimeError("OLED Display not available")
         if flip:
             self.disp.flip(True)
         self.state = CarState()

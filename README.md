@@ -77,7 +77,7 @@ graph TD
 ├── test_encoder.py             # 4路硬件PCNT编码器与中断测试脚本
 ├── test_gpio.py                # GPIO19/20 功能验证脚本
 ├── test_lvgl_screen.py         # 最简 LVGL 8.3 屏幕测试脚本
-└── drivers/                    # CH340 / CP2102 串口驱动
+└── drivers/                    # 预装 MicroPython 核心底层驱动与出厂标定文件（31 个 .py / .json）
 ```
 
 ### 烧录操作步骤 (无需手动选型)：
@@ -168,6 +168,12 @@ label.center()
 ---
 
 ## 更新日志与 PCNT 生命周期可靠性说明
+
+### 2026-12-03：同步最新预装底层驱动与上传工具（`yugege_esp32robot` commit `38a9068`）
+1. **同步 `drivers/` 预装核心驱动（共 31 个 `.py` / `.json` 文件）**：
+   - 从 `/Users/a3500/Desktop/MIX/yugege_esp32robot/core_drivers` 全量镜像同步至根目录 `drivers/`、`dist_mac/drivers/` 与 `dist_windows/drivers/`，包含新增的 `boot.py`、`maze_car.py`、`gyro_calib.py`、`tof050c.py`、`tof_mixin.py`、`vl6180x.py`、`ws2812b.py`、`ring_mixin.py`、`calib_skid.json`、`color_calib.json`、`maze_calib.json`，以及更新后的 `chassis.py`、`ui.py`、`motor_mixin.py`、`mpu6050.py`、`oled_mixin.py`、`color_mixin.py`、`color_sensor.py`、`peripherals.py`、`rtos_mixin.py`、`_utils.py`、`config.py`、`carui.py`、`calib.json`、`calib_diff.json`、`yugege_robot.py`。
+2. **同步最新上传与自动烧录脚本**：
+   - 同步更新 `upload_drivers.py` 与 `flash_auto.py`（根目录、`dist_mac/`、`dist_windows/`），支持写入单文件 `ui.py` 前自动清理板载旧版 `/ui/` 目录、支持子目录及 `.pyc/.pyo` 过滤，并将 `import yugege_robot` 自检超时提升至 20 秒。
 
 ### 2026-12-02：硬件 PCNT 软复位释放、GC Finaliser 与同会话接管修复
 1. **软复位自动清理 PCNT（消除 `RuntimeError: PCNT unit already used`）**：

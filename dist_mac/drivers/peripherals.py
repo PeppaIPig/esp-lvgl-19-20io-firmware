@@ -26,7 +26,7 @@ except ImportError:
     _HAS_MACHINE = False
 
 from config import (
-    RGB_PIN, KEY1_PIN, KEY2_PIN, KEY3_PIN,
+    RGB_PIN, KEY1_PIN, KEY2_PIN, KEY3_PIN, KEY4_PIN, KEY5_PIN,
     KEY_ACTIVE_LEVEL, BUZZER_PIN
 )
 
@@ -155,42 +155,51 @@ class StatusRGB(object):
 # 二、板载三按键状态机检测管理 (支持单击、双击、长按与防撞刹车)
 # ============================================================================
 class KeyManager(object):
-    """板载按键状态机类 (KEY1, KEY2, KEY3，GPIO 35/36/37)"""
+    """板载按键状态机类 (标准 3 键 IO35/36/37；迷宫扩展 5 键 KEY1~KEY5 = IO35/36/37/38/39)"""
+
+    _DEFAULT_KEY_PINS = {1: KEY1_PIN, 2: KEY2_PIN, 3: KEY3_PIN, 4: KEY4_PIN, 5: KEY5_PIN}
 
     def __init__(self, key_pins=(KEY1_PIN, KEY2_PIN, KEY3_PIN), active_level=KEY_ACTIVE_LEVEL):
         self.active_level = active_level
         self.pins = {}
         self.set_pins(key_pins=key_pins, active_level=active_level)
 
-    def set_pins(self, k1=None, k2=None, k3=None, key_pins=None, active_level=None):
-        """允许用户自定义按键引脚及触发电平"""
+    def set_pins(self, k1=None, k2=None, k3=None, k4=None, k5=None, key_pins=None, active_level=None):
+        """允许用户自定义按键引脚及触发电平 (支持 KEY1~KEY5)"""
         if active_level is not None:
             self.active_level = int(active_level)
 
         if key_pins is not None:
+            self.pins = {}
             for idx, p in enumerate(key_pins, start=1):
                 self._bind_pin(idx, p)
         else:
-            for idx, p in enumerate((k1, k2, k3), start=1):
+            for idx, p in enumerate((k1, k2, k3, k4, k5), start=1):
                 if p is not None:
                     self._bind_pin(idx, p)
 
     def _bind_pin(self, idx, pin_num):
         if _HAS_MACHINE and pin_num is not None:
             try:
-                self.pins[idx] = Pin(int(pin_num), Pin.IN, Pin.PULL_UP)
+                self.pins[int(idx)] = Pin(int(pin_num), Pin.IN, Pin.PULL_UP)
             except Exception:
-                self.pins[idx] = None
+                self.pins[int(idx)] = None
         else:
-            self.pins[idx] = None
+            self.pins[int(idx)] = None
+
+    def _ensure_key_bound(self, key_id):
+        k = int(key_id)
+        if k not in self.pins and k in self._DEFAULT_KEY_PINS:
+            self._bind_pin(k, self._DEFAULT_KEY_PINS[k])
+        return self.pins.get(k)
 
     def is_down(self, key_id):
         """
         检测指定按键当前是否处于按下状态
-        参数 key_id: 整数 1, 2, 3，分别对应 KEY1, KEY2, KEY3
+        参数 key_id: 整数 1~5，对应 KEY1~KEY5 (IO35/36/37/38/39)
         返回: True (按下) 或 False (未按下)
         """
-        p = self.pins.get(key_id)
+        p = self._ensure_key_bound(key_id)
         if p is None or not _HAS_MACHINE:
             return False
         try:
@@ -200,28 +209,32 @@ class KeyManager(object):
 
     def is_any_down(self):
         """
-        检测是否有任意按键被按下 (常用于紧急打断、急停保护)
+        检测当前已配置的按键中是否有任意按键被按下 (常用于紧急打断、急停保护)
         返回: True 或 False
         """
-        for k in (1, 2, 3):
+        for k in sorted(self.pins.keys()):
             if self.is_down(k):
                 return True
         return False
 
     def wait_press(self, key_id=1, timeout_ms=None):
         """
-        阻塞等待指定按键 (默认KEY1) 或任意按键被按下并释放
+        阻塞等待指定按键 (默认 KEY1) 或任意按键被按下并释放
         参数:
-          key_id: 1, 2, 3 或 "KEY1", "KEY2", "KEY3", 若为 None 或 0 则等待任意按键
+          key_id: 1~5 或 "KEY1"~"KEY5", 若为 None 或 0 则等待任意已绑定按键
           timeout_ms: 最大超时时间 (毫秒)，None 表示无限等待
         返回: True (成功按下), False (超时退出)
         """
         if isinstance(key_id, str):
             k_upper = key_id.upper()
-            if '1' in k_upper: key_id = 1
-            elif '2' in k_upper: key_id = 2
+            if '5' in k_upper: key_id = 5
+            elif '4' in k_upper: key_id = 4
             elif '3' in k_upper: key_id = 3
+            elif '2' in k_upper: key_id = 2
+            elif '1' in k_upper: key_id = 1
             else: key_id = None
+        if key_id is not None and key_id != 0:
+            self._ensure_key_bound(key_id)
         t0 = time.ticks_ms()
         while True:
             pressed = self.is_any_down() if (key_id is None or key_id == 0) else self.is_down(key_id)
@@ -237,12 +250,12 @@ class KeyManager(object):
 
     def poll_event(self):
         """
-        轮询按键事件 (带消抖、双击检测与长按识别)
+        轮询按键事件 (带消抖、双击检测与长按识别，支持 KEY1~KEY5)
         返回: None (无事件) 或元组 (event_type, key_id)
           - event_type: "single"(单击), "double"(双击), "long"(长按)
-          - key_id: 1, 2, 3
+          - key_id: 已配置的按键编号 (1~5)
         """
-        for k in (1, 2, 3):
+        for k in sorted(self.pins.keys()):
             if self.is_down(k):
                 t_p = time.ticks_ms()
                 is_long = False

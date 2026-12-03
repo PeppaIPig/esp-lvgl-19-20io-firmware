@@ -1,0 +1,21 @@
+{
+  "_说明": "两轮迷宫小车扩展板 (DRV8837 双路无编码器 + TOF050C + 圆形 WS2812B + KEY1~KEY5) 标定文件。",
+  "_陀螺仪档案": "【3号陀螺仪】当前默认占位 1.0 (正放); 若已实测请替换 gyro_scale_factor (对比: 1号麦轮=0.998[历史1.0154], 2号差速=1.0091[倒置])",
+  "_I2C端口": "I2C0(SCL=1, SDA=2)->MPU6050(0x68); I2C1(SCL=8, SDA=9)->TOF050C(0x29); 按键KEY1~KEY5=IO35,36,37,38,39",
+  "calib_type": "2wd_drv8837",
+  "driver_chip": "drv8837",
+  "wheel_type": "rubber",
+  "wheel_circumference_mm": 200.0,
+  "wheel_track_mm": 120.0,
+  "ticks_per_rev": 0,
+  "left_pins": [5, 6],
+  "right_pins": [16, 17],
+  "slow_decay": true,
+  "motor_dir": {
+    "1": -1,
+    "2": 1
+  },
+  "min_run_ground": 620,
+  "gyro_scale_factor": 1.0,
+  "mpu_upside_down": false
+}

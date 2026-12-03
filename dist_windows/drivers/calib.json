@@ -1,4 +1,6 @@
 {
+  "_陀螺仪档案": "【1号陀螺仪 — 四驱麦轮底盘】当前写入 0.998 (正放); 同次单轮明细 recommended_90deg_factor=1.0134; pid/ 早期 5 轮记录曾用 1.0154 (对比: 2号差速=1.0091, 3号迷宫=1.0)",
+  "_I2C端口": "AT8236 主板 I2C0 (SDA=20, SCL=19, 自适应)->MPU6050(0x68)/OLED(0x3C)/颜色(0x29); 按键KEY1~KEY3=IO35,36,37",
   "wheel_calib_details": {
     "test_points_count": 8,
     "weighted_scale_factor": 0.7672,

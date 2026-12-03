@@ -7,7 +7,7 @@ ESP32-S3 MicroPython 核心底层驱动极速上传与同步工具 (Cross-platfo
 功能：
 1. 自动扫描并锁定开发板串口 (CH340 / CP2102 / ESP USB)
 2. 建立 MicroPython 官方 Raw REPL 高速数据通道
-3. 批量将 20 项底层驱动 (_utils.py, chassis.py, ui.py, calib.json 等) 流式写入板载存储
+3. 批量将全套底层驱动 (_utils.py, chassis.py, ui.py, tof050c.py, ws2812b.py, calib*.json 等) 流式写入板载存储
 4. 实时动态进度条显示（带传输百分比与已传字节数）
 5. 智能增量更新：文件未变动时秒级跳过，支持 --force 强制全量覆盖写入
 6. 上传完毕自动软重启并进行驱动 import 完整性自检
@@ -87,21 +87,24 @@ def find_drivers_dir(custom_path=None):
         return os.path.abspath(custom_path)
 
     candidates = [
-        os.path.join(SCRIPT_DIR, "drivers"),
         os.path.join(SCRIPT_DIR, "core_drivers"),
+        os.path.join(SCRIPT_DIR, "drivers"),
         os.path.join(SCRIPT_DIR, "05_核心驱动源码_Python"),
+        os.path.join(SCRIPT_DIR, "..", "core_drivers"),
         os.path.join(SCRIPT_DIR, "..", "drivers"),
         os.path.join(SCRIPT_DIR, "..", "05_核心驱动源码_Python"),
-        os.path.join(SCRIPT_DIR, "..", "core_drivers"),
-        os.path.join(SCRIPT_DIR, "..", "..", "05_核心驱动源码_Python"),
         os.path.join(SCRIPT_DIR, "..", "..", "core_drivers"),
+        os.path.join(SCRIPT_DIR, "..", "..", "05_核心驱动源码_Python"),
         "/Users/a3500/Desktop/MIX/yugege_esp32robot/core_drivers",
-        "/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_完整交付包20261124/05_核心驱动源码_Python",
     ]
     try:
         import glob
-        for matched in sorted(glob.glob("/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_完整交付包*/05_核心驱动源码_Python"), reverse=True):
-            candidates.append(matched)
+        for pattern in (
+            "/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_*交付包*/core_drivers",
+            "/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_*交付包*/05_核心驱动源码_Python",
+        ):
+            for matched in sorted(glob.glob(pattern), reverse=True):
+                candidates.append(matched)
     except Exception:
         pass
 
@@ -113,18 +116,21 @@ def find_drivers_dir(custom_path=None):
 
 
 def find_driver_files(drivers_dir):
-    """扫描所有需要上传的 .py 与 .json 文件"""
+    """扫描所有需要上传的 .py 与 .json 文件（含 ui/ 等子目录，跳过缓存与隐藏目录）。"""
     result = {}
     if not drivers_dir or not os.path.isdir(drivers_dir):
         return result
 
-    for item in sorted(os.listdir(drivers_dir)):
-        if item.startswith(".") or item == "__pycache__":
-            continue
-        p = os.path.join(drivers_dir, item)
-        if os.path.isfile(p):
-            if item.endswith(".py") or item.endswith(".json"):
-                result[item] = p
+    for root, dirs, files in os.walk(drivers_dir):
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d != "__pycache__"]
+        rel_dir = os.path.relpath(root, drivers_dir)
+        for item in sorted(files):
+            if item.startswith(".") or item.endswith((".pyc", ".pyo")):
+                continue
+            if not (item.endswith(".py") or item.endswith(".json")):
+                continue
+            rel_path = item if rel_dir == "." else (rel_dir.replace(os.sep, "/") + "/" + item)
+            result[rel_path] = os.path.join(root, item)
     return result
 
 
@@ -309,8 +315,47 @@ def get_remote_file_size(pyb, remote_path):
     return -1
 
 
+def _remove_remote_dir_if_exists(pyb, dir_name):
+    """若板载存在旧版目录（例如旧 ui/ 遮蔽单文件 ui.py），递归清理以避免导入冲突。"""
+    out = pyb.exec_(f"""
+import os
+def _rm_tree(p):
+    try:
+        st = os.stat(p)
+    except OSError:
+        return False
+    if st[0] & 0x4000:
+        for child in os.listdir(p):
+            _rm_tree(p + '/' + child)
+        os.rmdir(p)
+        return True
+    else:
+        os.remove(p)
+        return True
+if _rm_tree({dir_name!r}):
+    print('REMOVED_LEGACY_DIR')
+""", timeout=8.0)
+    if "REMOVED_LEGACY_DIR" in out:
+        print(f"[CLEAN] 已清理板载历史遗留目录 /{dir_name}/（确保加载单文件模块）")
+
+
+def _ensure_remote_parent_dir(pyb, remote_path):
+    """若目标路径含子目录（如 ui/app.py），提前在板载创建对应目录。"""
+    if "/" not in remote_path:
+        return
+    parts = [p for p in remote_path.split("/")[:-1] if p]
+    if not parts:
+        return
+    lines = ["import os", "cur = ''"]
+    for part in parts:
+        lines.append(f"cur = (cur + '/' + {part!r}) if cur else {part!r}")
+        lines.append("try:\n    os.mkdir(cur)\nexcept OSError:\n    pass")
+    pyb.exec_("\n".join(lines), timeout=3.0)
+
+
 def write_remote_file(pyb, remote_path, data_bytes, idx, total_files, filename):
     """以 512 字节分块安全写入并展示进度"""
+    _ensure_remote_parent_dir(pyb, remote_path)
     pyb.exec_(f"f = open('{remote_path}', 'wb')")
 
     total = len(data_bytes)
@@ -365,6 +410,8 @@ def upload_all_drivers(port, drivers_dir=None, force=False, show_banner=True):
     total = len(files)
 
     try:
+        if "ui.py" in files and not os.path.isdir(os.path.join(src_dir, "ui")):
+            _remove_remote_dir_if_exists(pyb, "ui")
         t_start = time.time()
         for idx, (filename, local_path) in enumerate(files.items(), start=1):
             with open(local_path, "rb") as f:
@@ -398,7 +445,7 @@ except Exception as e:
     import sys
     sys.print_exception(e)
     print("VERIFY_FAIL")
-""", timeout=5.0)
+""", timeout=20.0)
             verify_ok = "VERIFY_OK" in out
         except Exception:
             verify_ok = False

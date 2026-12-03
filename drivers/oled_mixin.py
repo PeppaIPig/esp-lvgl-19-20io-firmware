@@ -6,7 +6,14 @@ oled_mixin.py —— 宇哥哥esp32robot OLED 交互与动态 UI 混入类
 用户功能触发以及与小车运动/传感器数据的无缝双向联动。
 """
 
+from _utils import resolve_i2c_bus
 import carui
+
+try:
+    from machine import I2C, Pin
+except ImportError:
+    I2C = None
+    Pin = None
 
 
 class OledMixin(object):
@@ -16,16 +23,37 @@ class OledMixin(object):
         super(OledMixin, self).__init__(*args, **kwargs)
         self.oled = None
 
-    def init_oled(self, sda=20, scl=19, key_pins=(35, 36, 37), flip=False):
+    def init_oled(self, sda=20, scl=19, key_pins=(35, 36, 37), flip=False, i2c=None, i2c_id=0):
         """
-        初始化并启动 OLED 动态 UI 系统（运行于独立后台线程）
+        初始化并启动 OLED 动态 UI 系统（先单次 scan() 确认 0x3C 在线，未检测到则跳过）
         :param sda: I2C 数据引脚（默认 20）
         :param scl: I2C 时钟引脚（默认 19）
         :param key_pins: 外部按键引脚元组 (KEY_LEFT, KEY_OK, KEY_RIGHT)，默认 (35, 36, 37)
         :param flip: 是否 180 度翻转屏幕朝向（应对倒装安装或反向接线）
         """
-        self.oled = carui.boot(sda=sda, scl=scl, key_pins=key_pins, flip=flip)
-        if self.oled and hasattr(self.oled, 'disp'):
+        sda_pin = 20 if sda is None else int(sda)
+        scl_pin = 19 if scl is None else int(scl)
+        bus_id = int(i2c_id)
+        try:
+            i2c_obj = resolve_i2c_bus(
+                self, bus_id, sda_pin, scl_pin,
+                i2c_cls=I2C, pin_cls=Pin, i2c_obj=i2c, freq=400000,
+            )
+        except Exception as e:
+            print("[OLED] 创建 I2C%d 失败，跳过初始化:" % bus_id, e)
+            self.oled = None
+            return None
+
+        if i2c_obj is not None and getattr(self, 'i2c', None) is None:
+            self.i2c = i2c_obj
+            self._i2c_id = bus_id
+            self.i2c_sda = sda_pin
+            self.i2c_scl = scl_pin
+
+        self.oled = carui.boot(sda=sda_pin, scl=scl_pin, key_pins=key_pins, flip=flip, i2c=i2c_obj)
+        if self.oled is None:
+            return None
+        if hasattr(self.oled, 'disp'):
             if hasattr(self.oled.disp, 'i2c') and self.oled.disp.i2c is not None:
                 self.i2c = self.oled.disp.i2c
             if hasattr(self.oled.disp, 'sda'):

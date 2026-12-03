@@ -1,0 +1,48 @@
+{
+  "_说明": "四轮普通驱动 (4WD Skid-Steer) 车型独立标定文件。与麦轮 calib.json 解耦，可单独填写或校准写入。",
+  "calib_type": "4wd_skid",
+  "wheel_type": "rubber",
+  "wheel_circumference_mm": 154.0,
+  "ticks_per_rev": 1060.8,
+  "wheel_track_mm": 174.0,
+  "wheel_base_mm": 144.5,
+  "chassis_layout": {
+    "lf": 3,
+    "rf": 4,
+    "lr": 2,
+    "rr": 1
+  },
+  "motor_dir": {
+    "1": 1,
+    "2": -1,
+    "3": -1,
+    "4": 1
+  },
+  "encoder_invert": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1
+  },
+  "min_run_ground": 160,
+  "min_run_per_motor": {
+    "1": 90,
+    "2": 90,
+    "3": 90,
+    "4": 90
+  },
+  "motor_comp_fwd": {
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0
+  },
+  "motor_comp_bwd": {
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0
+  },
+  "gyro_scale_factor": 1.0,
+  "mpu_upside_down": false
+}

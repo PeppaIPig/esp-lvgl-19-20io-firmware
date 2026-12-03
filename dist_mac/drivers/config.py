@@ -16,6 +16,43 @@ ESP32-S3 小车 MicroPython —— 全局配置（唯一真相源）
 """
 
 # =============================================================
+# 〇·甲、手头三个陀螺仪（MPU6050）标度系数实测记录表
+# -------------------------------------------------------------
+# 注意：不同硬件底盘对应不同的 MPU6050 芯片个体误差与安装方向，切勿混用：
+#   1. 【1号陀螺仪 — 四驱麦轮 / AT8236 主板】 -> 对应 calib.json
+#      - calib.json 主写入系数        : 0.998   (mpu_upside_down = False)
+#      - 同文件单次 90°/双向校准明细   : 1.0134  (cw=1.0129, ccw=1.0128, ols=1.0137)
+#      - pid/ 早期 5 轮大样本历史记录  : 1.0154
+#   2. 【2号陀螺仪 — 两轮差速 AT8236 底盘】   -> 对应 calib_diff.json
+#      - 2026-11-26 3 轮双向实测均值  : 1.0091  (mpu_upside_down = True 倒置贴装)
+#      - 轮次明细: [1.006, 1.0109, 1.0103], ols=1.0071, ccw=1.0065, cw=1.0116
+#   3. 【3号陀螺仪 — 迷宫双轮 DRV8837 扩展板】 -> 对应 maze_calib.json
+#      - 当前默认出厂占位值            : 1.0     (mpu_upside_down = False 正放)
+#      - 待实测标定：请用 calib_gyro_maze.py 或陀螺仪校准积木实测后写入 maze_calib.json
+# =============================================================
+GYRO_SCALE_MECANUM = 0.998
+GYRO_SCALE_SKID = 1.0
+GYRO_SCALE_DIFF_2WD = 1.0091
+GYRO_SCALE_MAZE_DRV8837 = 1.0
+
+# =============================================================
+# 〇·乙、当前各车型 I2C 端口、GPIO 引脚与从机地址标定汇总
+# -------------------------------------------------------------
+# 【AT8236 编码电机主板 (mecanum / skid / diff)】
+#   - I2C0 主总线: SDA = GPIO 20, SCL = GPIO 19, freq = 400kHz (支持 19/20 正反插自适应探测)
+#       * MPU6050 六轴陀螺仪  : 0x68
+#       * SSD1306 OLED 显示屏 : 0x3C
+#       * TCS34725 颜色传感器 : 0x29  (⚠️ 与未改址的 TOF050C 默认地址 0x29 相同！)
+#   - I2C1 扩展总线: 外接 TOF050C 若挂在同一总线必须先改址 (如 0x30)，或另选空闲引脚独立 I2C1
+#
+# 【DRV8837 迷宫双轮扩展板 (diff + drv8837 / MazeCar)】
+#   - I2C0 (MPU 专用总线): SCL = GPIO 1, SDA = GPIO 2, freq = 400kHz
+#       * MPU6050 六轴陀螺仪  : 0x68  (⚠️ 与 AT8236 的 DM1=IO1/IO2 重叠，不可混开)
+#   - I2C1 (TOF 专用总线): SCL = GPIO 8, SDA = GPIO 9, freq = 400kHz
+#       * TOF050C (VL6180X)   : 0x29  (可动态改址为 0x30/0x31; ⚠️ 与 AT8236 的 M2_IN1=8 / M2_ENC_B=9 重叠)
+# =============================================================
+
+# =============================================================
 # 〇、网格地图建模与全图自主导航物理参数 (实测基准)
 # =============================================================
 # 1. 传感器前探臂长 (底盘旋转几何中心到车头五路寻迹模块探头排的直线物理距离)
@@ -84,9 +121,14 @@ ENCODER_MOTOR_PWM = (1, 2, 3, 4)
 # =============================================================
 # 以整体大文件为准（蓝图决策#3）：RMT 蜂鸣器 + 普通 LED + 三 GPIO 按键
 BUZZER_PIN, LED_PIN = 14, None  # 蜂鸣器 GPIO 14，无普通 LED
+# 按键引脚映射：
+#   - AT8236 标准底盘默认 3 键：KEY1=IO35, KEY2=IO36, KEY3=IO37（IO38/IO39 用于五路灰度 S3/S5）
+#   - 迷宫双轮扩展板 (MazeCar / DRV8837) 完整 5 键：KEY1=IO35, KEY2=IO36, KEY3=IO37, KEY4=IO38, KEY5=IO39
 KEY1_PIN, KEY2_PIN, KEY3_PIN = 35, 36, 37
+KEY4_PIN, KEY5_PIN = 38, 39
 KEY_PINS = (KEY1_PIN, KEY2_PIN, KEY3_PIN)
-# MPU6050 陀螺仪实际接线 (I2C0 总线：SDA=GPIO20, SCL=GPIO19，硬件实测 0x68 响应)
+MAZE_KEY_PINS = (KEY1_PIN, KEY2_PIN, KEY3_PIN, KEY4_PIN, KEY5_PIN)
+# AT8236 主板 MPU6050 / OLED / TCS34725 共用 I2C0 (SDA=GPIO20, SCL=GPIO19，400kHz)
 I2C_SDA_PIN, I2C_SCL_PIN = 20, 19
 # 五路数字量灰度寻迹信号线 (HJ-XJ5: S1=21, S2=47, S3=38, S4=45, S5=39)
 LINE_DIGITAL_PINS = (21, 47, 38, 45, 39)
@@ -458,24 +500,50 @@ YAW_ADAPTIVE_RATIO = 0.25  # 陀螺仪纠偏最大可调用速度的 25% (800 �
 YAW_MIN_LIMIT = 40.0       # 最低纠偏保底限幅
 
 # =============================================================
-# 十一、车型与差速驱动（2WD / 4WD 麦轮双构型兼容支持）
+# 十一、车型与差速驱动（2WD / 4WD 麦轮 / DRV8837 迷宫扩展板多构型支持）
 # =============================================================
-CAR_KIND = 'mecanum'              # 'mecanum' = 四轮麦轮 | 'diff' = 两轮差速
+CAR_KIND = 'mecanum'              # 'mecanum' = 四轮麦轮 | 'skid' = 四轮普通 | 'diff' = 两轮差速
 MECANUM_CALIB_FILE = 'calib.json'
-DIFF_CALIB_FILE = 'calib_diff.json'   # 两轮车专用标定
+SKID_CALIB_FILE = 'calib_skid.json'   # 四轮普通底盘标定
+DIFF_CALIB_FILE = 'calib_diff.json'   # 两轮差速 AT8236 底盘标定
+MAZE_CALIB_FILE = 'maze_calib.json'   # 两轮迷宫 DRV8837 扩展板标定
+COLOR_CALIB_FILE = 'color_calib.json' # TCS34725 颜色白平衡标定
 
-# ---- 两轮差速车型预设参数 ----
-DIFF_LEFT_MOTOR = 1               # 左轮默认电机编号 (M1)
-DIFF_RIGHT_MOTOR = 2              # 右轮默认电机编号 (M2)
-DIFF_MOTOR_DIR = {1: 1, 2: 1}     # 正向系数
-DIFF_ENCODER_INVERT = {1: 1, 2: 1}
-DIFF_WHEEL_CIRCUMFERENCE = 154.0  # mm/圈
-DIFF_TICKS_PER_REV = 1060         # ticks/圈
-DIFF_WHEEL_TRACK = 174.0          # 轮距 (mm)
+# ---- 两轮差速车型预设参数 (AT8236 编码器板) ----
+DIFF_LEFT_MOTOR = 2               # 左轮默认电机编号 (M2)
+DIFF_RIGHT_MOTOR = 1              # 右轮默认电机编号 (M1)
+DIFF_MOTOR_DIR = {1: 1, 2: -1}    # 正向系数 (右轮M1=1, 左轮M2=-1)
+DIFF_ENCODER_INVERT = {1: -1, 2: -1}
+DIFF_WHEEL_CIRCUMFERENCE = 300.0  # mm/圈
+DIFF_TICKS_PER_REV = 680          # ticks/圈 (520电机 425RPM 11PPR × 4倍频 × ~15.4减速比)
+DIFF_WHEEL_TRACK = 160.0          # 轮距 (mm)
 
+# ---- 四轮普通驱动车型预设参数 (AT8236 编码器板) ----
+SKID_LF_MOTOR = 3
+SKID_RF_MOTOR = 4
+SKID_LR_MOTOR = 2
+SKID_RR_MOTOR = 1
+SKID_WHEEL_CIRCUMFERENCE = 154.0
+SKID_TICKS_PER_REV = 1060.8
+SKID_WHEEL_TRACK = 174.0
+SKID_WHEEL_BASE = 144.5
 
-
-
-
-
+# ---- 迷宫双轮扩展板预设参数 (DRV8837 无编码器 + TOF050C + 圆形 WS2812B) ----
+DRV8837_LEFT_IN1 = 5
+DRV8837_LEFT_IN2 = 6
+DRV8837_LEFT_DIR = -1
+DRV8837_RIGHT_IN1 = 16
+DRV8837_RIGHT_IN2 = 17
+DRV8837_RIGHT_DIR = 1
+DRV8837_MPU_I2C_ID = 0
+DRV8837_MPU_SDA = 2
+DRV8837_MPU_SCL = 1
+DRV8837_TOF_I2C_ID = 1
+DRV8837_TOF_SDA = 9
+DRV8837_TOF_SCL = 8
+DRV8837_TOF_ADDR = 0x29
+DRV8837_RING_PIN = 21
+DRV8837_RING_LEDS = 16
+DRV8837_WHEEL_CIRCUMFERENCE = 200.0
+DRV8837_WHEEL_TRACK = 120.0
 

@@ -15,11 +15,26 @@ class RtosMixin:
     """FreeRTOS 多任务 Mixin"""
 
     def _init_rtos_state(self):
+        self._rtos_gen = getattr(self, '_rtos_gen', 0) + 1
         self._tasks = {}
         self._mutex = {}
         self._sem = {}
         self._queue = {}
         self._timers = {}
+
+    def _deinit_rtos_state(self):
+        """停止并标记退出本实例名下全部软件定时器，清理后台任务状态。"""
+        self._rtos_gen = getattr(self, '_rtos_gen', 0) + 1
+        timers = getattr(self, '_timers', None)
+        if isinstance(timers, dict):
+            for t in timers.values():
+                if isinstance(t, dict):
+                    t['run'] = False
+                    t['_alive'] = False
+            timers.clear()
+        tasks = getattr(self, '_tasks', None)
+        if isinstance(tasks, dict):
+            tasks.clear()
 
     def taskStart(self, fn, name='task', priority=1, core='tskNO_AFFINITY'):
         """启动新线程任务"""
@@ -163,6 +178,8 @@ class RtosMixin:
             'cb': callback,
             'run': False,
             'started': False,
+            '_alive': True,
+            '_gen': getattr(self, '_rtos_gen', 0),
         }
 
     def timerControl(self, name, action):
@@ -178,22 +195,24 @@ class RtosMixin:
         if action == 'reset':
             t['run'] = False
             sleep_ms(1)
+        t['_alive'] = True
         t['run'] = True
         if not t['started'] and _thread and t['cb']:
             t['started'] = True
-            _thread.start_new_thread(self._timerLoop, (name,))
+            _thread.start_new_thread(self._timerLoop, (name, t))
 
-    def _timerLoop(self, name):
-        t = self._timers.get(name)
+    def _timerLoop(self, name, timer_ref=None):
+        t = timer_ref if timer_ref is not None else self._timers.get(name)
         if t is None:
             return
         period = t['period']
         if period < 1:
             period = 1
-        while True:
-            while t['run']:
+        my_gen = t.get('_gen', getattr(self, '_rtos_gen', 0))
+        while t.get('_alive', True) and getattr(self, '_rtos_gen', 0) == my_gen:
+            while t['run'] and t.get('_alive', True) and getattr(self, '_rtos_gen', 0) == my_gen:
                 sleep_ms(period)
-                if t['run'] and t['cb']:
+                if t['run'] and t.get('_alive', True) and t['cb']:
                     try:
                         t['cb']()
                     except Exception:

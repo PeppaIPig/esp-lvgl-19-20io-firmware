@@ -8,7 +8,7 @@ ESP32-S3 全自动智能烧录与底层驱动预装系统 (Cross-platform Mac / 
 2. 自动读取 eFuse 硬件特征识别 PSRAM 型号 (N8R8 / N8R16 / N8R2)
 3. 自动匹配对应的满血固件 (firmware_N8R8.bin / N8R16 / N8R2)
 4. 自动全片擦除、烧录固件与硬件复位
-5. 自动烧录预装 20 项底层驱动 (_utils.py, chassis.py, ui.py, calib.json 等)
+5. 自动烧录预装全套底层驱动 (_utils.py, chassis.py, ui.py, tof050c.py, ws2812b.py, calib*.json 等)
 6. 自动连机自检 REPL、内存与底层驱动完整性 (开机即用，免去 Mixly 手动配置困扰)
 """
 
@@ -186,7 +186,7 @@ def flash_firmware(port, bin_path):
 # 5. 底层驱动自动预装
 # ----------------------------------------------------------------------
 def install_core_drivers(port):
-    """自动将 20 项核心底层驱动写入开发板根文件系统"""
+    """自动将全套核心底层驱动写入开发板根文件系统"""
     print("\n>>> [3/4] 正在烧录底层 Python 核心驱动到开发板存储空间 (出厂预装)...")
     print("-> 等待开发板文件系统挂载就绪 (约 2 秒)...")
     time.sleep(2.0)
@@ -251,7 +251,7 @@ def verify_board(port, drivers_ok=True):
         print(f"• 当前可用运存: {mem_free} (已成功挂载片上高速 PSRAM！)")
         print(f"• GPIO19 / 20 : 已彻底脱离 USB-JTAG 硬件绑定，作为普通 GPIO / 硬件 I2C 释放就绪")
         if drivers_ok:
-            print(f"• 板载底层驱动: 20 项核心驱动已全数写入板载 Flash (包含 chassis, ui, calib 等)")
+            print(f"• 板载底层驱动: 全套核心驱动与标定文件已写入板载 Flash (包含 chassis, ui, tof050c, ws2812b, calib*.json 等)")
             print(f"• 开机即用模式: 用户开机即用！无需在 Mixly 中手动配置或初始化驱动！")
         else:
             print(f"• 板载底层驱动: 固件已就绪，建议稍后运行 upload_drivers 脚本补充写入驱动文件")

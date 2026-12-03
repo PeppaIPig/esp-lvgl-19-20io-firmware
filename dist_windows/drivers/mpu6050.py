@@ -9,7 +9,7 @@ MpuMixin —— MPU6050 姿态（内联 _MPU6050 驱动，与整体文件一致�
 后续阶段）。跨模块方法调用（self.xxx）在最终组合成 ESP32S3Robot 大类后可用。
 独立验证方法：先调用本模块的 _init_xxx_state() 初始化本域状态，再调用公共方法。
 """
-from _utils import _now, _Obj
+from _utils import _now, _Obj, resolve_i2c_bus, scan_i2c_addr
 
 
 import time
@@ -19,6 +19,9 @@ try:
     from machine import Pin, PWM, I2C
     _HAS_MACHINE = True
 except ImportError:
+    Pin = None
+    PWM = None
+    I2C = None
     _HAS_MACHINE = False
 from config import (I2C_SDA_PIN, I2C_SCL_PIN)
 
@@ -123,7 +126,7 @@ class _MPU6050(object):
         self.temp = (tp + 12412.0) / 340.0
         self.gyro[0] = gx / self.gyro_lsb - self.gyro_off[0]
         self.gyro[1] = gy / self.gyro_lsb - self.gyro_off[1]
-        self.gyro[2] = gz / self.gyro_lsb - self.gyro_off[2]
+        self.gyro[2] = sign * gz / self.gyro_lsb - self.gyro_off[2]
 
     # 功能：角度环绕处理：限制在 ±limit 内取最近等效值
     def _wrap(self, angle, limit):
@@ -207,6 +210,7 @@ class MpuMixin(object):
     # 功能：初始化 IMU 缓存：四元数/欧拉角/角速度/线加速度占位
     def _init_mpu_state(self):
         # ---------- IMU 缓存（源自整体 __init__ 660-670 行） ----------
+        self._i2c_id = 0
         self.quatCache = _Obj()
         self.quatCache.w = 1.0
         self.quatCache.x = 0.0
@@ -221,61 +225,64 @@ class MpuMixin(object):
 
     # ==================== MPU6050 ====================
     # 功能：扫描 I2C 设备列表
-    def i2c_probe(self, sda=I2C_SDA_PIN, scl=I2C_SCL_PIN):
-        if not _HAS_MACHINE:
+    def i2c_probe(self, sda=I2C_SDA_PIN, scl=I2C_SCL_PIN, i2c_id=0, i2c=None):
+        if not _HAS_MACHINE and i2c is None:
             return []
         try:
-            _pscl = Pin(scl, Pin.IN, Pin.PULL_UP)
-            _psda = Pin(sda, Pin.IN, Pin.PULL_UP)
-            if _pscl.value() == 0 or _psda.value() == 0:
+            bus_id = int(i2c_id)
+            sda_pin = int(sda)
+            scl_pin = int(scl)
+            i2c_obj = resolve_i2c_bus(
+                self, bus_id, sda_pin, scl_pin,
+                i2c_cls=I2C, pin_cls=Pin, i2c_obj=i2c, freq=400000,
+            )
+            if i2c_obj is None:
                 return []
-            if self.i2c is None:
-                self.i2c = I2C(0, scl=Pin(scl), sda=Pin(sda), freq=400000)
-            return self.i2c.scan()
+            self.i2c = i2c_obj
+            self._i2c_id = bus_id
+            self.i2c_sda = sda_pin
+            self.i2c_scl = scl_pin
+            devs, _ = scan_i2c_addr(i2c_obj, 0x68)
+            return devs
         except Exception as e:
             print('[S3R] I2C probe failed:', e)
             return []
 
-    # 功能：初始化 IMU：建 I2C、创建驱动并开始（可指定 SDA/SCL）
-    def initMPU6050(self, sda=I2C_SDA_PIN, scl=I2C_SCL_PIN):
+    # 功能：初始化 IMU：先单次扫描确认 0x68 在线，未检测到则安全跳过（不反接引脚试探）
+    def initMPU6050(self, sda=I2C_SDA_PIN, scl=I2C_SCL_PIN, i2c_id=None, i2c=None):
         self._ensure()
-        if not _HAS_MACHINE:
+        if not _HAS_MACHINE and i2c is None:
+            self.mpu = None
+            self._mpu_init = False
             return 1
         try:
-            # 1. 优先复用已有 I2C 总线并检测 MPU6050 (0x68)
-            if hasattr(self, 'i2c') and self.i2c is not None:
-                try:
-                    if 0x68 in self.i2c.scan():
-                        self.mpu = _MPU6050(self.i2c)
-                        self.mpu.upside_down = self._mpu_upside_down
-                        status = self.mpu.begin()
-                        self._mpu_init = (status == 0)
-                        if self._mpu_init:
-                            self._yaw_offset = 0.0
-                        return status
-                except Exception:
-                    pass
+            bus_id = int(i2c_id) if i2c_id is not None else int(getattr(self, '_i2c_id', 0))
+            sda_pin = int(sda) if sda is not None else int(getattr(self, 'i2c_sda', I2C_SDA_PIN))
+            scl_pin = int(scl) if scl is not None else int(getattr(self, 'i2c_scl', I2C_SCL_PIN))
 
-            # 2. 智能引脚自适应：同时尝试 (sda, scl) 与反向引脚 (scl, sda)
-            cand_pins = [(sda, scl), (scl, sda)]
-            for p_sda, p_scl in cand_pins:
-                try:
-                    temp_i2c = I2C(0, scl=Pin(p_scl), sda=Pin(p_sda), freq=400000)
-                    if 0x68 in temp_i2c.scan():
-                        self.i2c = temp_i2c
-                        sda, scl = p_sda, p_scl
-                        break
-                except Exception:
-                    pass
+            i2c_obj = resolve_i2c_bus(
+                self, bus_id, sda_pin, scl_pin,
+                i2c_cls=I2C, pin_cls=Pin, i2c_obj=i2c, freq=400000,
+            )
+            if i2c_obj is None:
+                print('[MPU6050] I2C%d (SDA=%d, SCL=%d) 总线未就绪，跳过初始化' % (bus_id, sda_pin, scl_pin))
+                self.mpu = None
+                self._mpu_init = False
+                return 1
 
-            if self.i2c is None:
-                _pscl = Pin(scl, Pin.IN, Pin.PULL_UP)
-                _psda = Pin(sda, Pin.IN, Pin.PULL_UP)
-                if _pscl.value() == 0 or _psda.value() == 0:
-                    print('[MPU6050] I2C 线路未就绪或未通电 (SCL=%d, SDA=%d)，安全跳过' % (_pscl.value(), _psda.value()))
-                    self._mpu_init = False
-                    return 1
-                self.i2c = I2C(0, scl=Pin(scl), sda=Pin(sda), freq=400000)
+            self.i2c = i2c_obj
+            self._i2c_id = bus_id
+            self.i2c_sda = sda_pin
+            self.i2c_scl = scl_pin
+
+            devs, found = scan_i2c_addr(i2c_obj, 0x68)
+            if not found:
+                print('[MPU6050] I2C%d (SDA=%d, SCL=%d) scan=%s 未检测到 0x68，跳过初始化' % (
+                    bus_id, sda_pin, scl_pin, [hex(d) for d in devs]
+                ))
+                self.mpu = None
+                self._mpu_init = False
+                return 1
 
             self.mpu = _MPU6050(self.i2c)
             self.mpu.upside_down = self._mpu_upside_down
@@ -283,9 +290,12 @@ class MpuMixin(object):
             self._mpu_init = (status == 0)
             if self._mpu_init:
                 self._yaw_offset = 0.0
+            else:
+                self.mpu = None
             return status
         except Exception as e:
-            print('[S3R] MPU6050 init failed:', e)
+            print('[MPU6050] 初始化跳过:', e)
+            self.mpu = None
             self._mpu_init = False
             return 1
 
@@ -308,9 +318,15 @@ class MpuMixin(object):
 
     # 功能：设置 IMU 安装方向（倒装）
     def setMPU6050UpsideDown(self, upside_down):
-        self._mpu_upside_down = bool(upside_down)
+        new_ud = bool(upside_down)
+        self._mpu_upside_down = new_ud
         if self._mpu_init and self.mpu is not None:
-            self.mpu.upside_down = self._mpu_upside_down
+            old_ud = bool(getattr(self.mpu, 'upside_down', False))
+            if old_ud != new_ud and isinstance(self.mpu, _MPU6050):
+                # _MPU6050.gyro_off[2] / acc_off[2] 在校准时已含安装方向符号，切换时同步取反防止零偏倍增
+                self.mpu.gyro_off[2] = -self.mpu.gyro_off[2]
+                self.mpu.acc_off[2] = -self.mpu.acc_off[2]
+            self.mpu.upside_down = new_ud
 
     # 功能：读取 X 轴角度（度）
     def getAngleX(self):

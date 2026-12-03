@@ -1,26 +1,32 @@
 {
-  "_说明": "两轮差速车型标定文件。所有值均为占位值，等两轮车实车接线/量轮子后替换。",
+  "_说明": "两轮差速车型标定文件。已完成实车接线、轮子尺寸、方向与陀螺仪 3 轮双向标定。",
+  "_陀螺仪档案": "【2号陀螺仪】实测 1.0091 (倒置安装 mpu_upside_down=true); 对比: 1号麦轮=0.998, 3号迷宫=1.0",
+  "_I2C端口": "AT8236 主板 I2C0 (SDA=20, SCL=19, 自适应)->MPU6050(0x68)/OLED(0x3C)/颜色(0x29); 按键KEY1~KEY3=IO35,36,37",
   "_字段说明": {
     "wheel_circumference_mm": "轮子带载有效展开周长(mm)，量直径×π 后按实测修正",
-    "ticks_per_rev": "每圈编码器脉冲 = 减速比 × 13PPR × 4 倍频",
+    "ticks_per_rev": "每圈编码器脉冲 = 减速比 × 11PPR × 4 倍频",
     "motor_dir": "1/2 = 左/右轮方向系数，前进时某侧反转就改 -1",
     "encoder_invert": "编码器计数方向反了就改 -1",
     "min_run_ground": "地面最小起步 PWM（0~1000 刻度）",
-    "gyro_scale_factor": "陀螺仪物理标度因子（两种车型的 MPU 相同，可沿用麦轮实测值）"
+    "gyro_scale_factor": "陀螺仪物理标度因子（3 轮 ±90/±180/±360° 实测值）"
   },
   "calib_type": "2wd_diff",
   "wheel_type": "rubber",
-  "wheel_circumference_mm": 156.23,
-  "ticks_per_rev": 1060,
+  "wheel_circumference_mm": 300.0,
+  "ticks_per_rev": 680,
   "wheel_base_mm": 0.0,
-  "wheel_track_mm": 0.0,
+  "wheel_track_mm": 160.0,
+  "chassis_layout": {
+    "left": 2,
+    "right": 1
+  },
   "motor_dir": {
     "1": 1,
-    "2": 1
+    "2": -1
   },
   "encoder_invert": {
-    "1": 1,
-    "2": 1
+    "1": -1,
+    "2": -1
   },
   "min_run_ground": 90,
   "min_run_per_motor": {
@@ -35,5 +41,16 @@
     "1": 0,
     "2": 0
   },
-  "gyro_scale_factor": 0.998
+  "gyro_scale_factor": 1.0091,
+  "mpu_upside_down": true,
+  "gyro_multirun_stats": {
+    "round_count": 3,
+    "grand_weighted_factor": 1.0091,
+    "grand_ols_factor": 1.0071,
+    "std_dev": 0.002182,
+    "ccw_mean": 1.0065,
+    "cw_mean": 1.0116,
+    "symmetry_pct": 99.49,
+    "round_factors": [1.006, 1.0109, 1.0103]
+  }
 }

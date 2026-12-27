@@ -1,0 +1,282 @@
+{
+  "ok": true,
+  "mac": "98:88:E0:A8:23:2C",
+  "timestamp": "2026-12-26 21:55:24",
+  "timestamp_file": "20261226_215524",
+  "port": "/dev/cu.wchusbserial110",
+  "port_desc": "/dev/cu.wchusbserial110 | desc=USB Serial | vid:pid=1A86:7522",
+  "config": {
+    "expected_psram": "N8R2",
+    "allow_no_ble": true,
+    "rounds": 3
+  },
+  "boot_banner": "ESP-ROM:esp32s3-20210327\r\nBuild:Mar 27 2021\r\nrst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)\r\nSPIWP:0xee\r\nmode:DIO, clock div:1\r\nload:0x3fce3808,len:0xf58\r\nload:0x403c9700,len:0xc38\r\nload:0x403cc700,len:0x2e48\r\nentry 0x403c98ec\r\nTraceback (most recent call last):\r\n  File \"main.py\", line 1, in <module>\r\n  File \"yg_base/hardware.py\", line 3, in <module>\r\nKeyboardInterrupt: \r\nMicroPython ebd80bb-dirty on 2026-12-02; YugegeRobot S3-N8R2 v1.1 (LVGL8.3/PCNT) with ESP32S3\r\nType \"help()\" for more information.\r\n>>> ",
+  "fw_verify": {
+    "elapsed_ms": 9198,
+    "counts": {
+      "SKIP": 0,
+      "WARN": 3,
+      "FAIL": 0,
+      "INFO": 13,
+      "PASS": 26
+    },
+    "psram_tier": "N8R2",
+    "i2c_devs": [],
+    "ok": true,
+    "vfs_part_size": 5242880,
+    "ble_ok": false,
+    "sys_info": {
+      "machine": "YugegeRobot S3-N8R2 v1.1 (LVGL8.3/PCNT) with ESP32S3",
+      "freq_hz": 160000000,
+      "version": "ebd80bb-dirty on 2026-12-02",
+      "sysname": "esp32",
+      "release": "1.19.1",
+      "unique_id": "98:88:E0:A8:23:2C",
+      "mac": "98:88:E0:A8:23:2C",
+      "implementation": "(name='micropython', version=(1, 19, 1), _machine='YugegeRobot S3-N8R2 v1.1 (LVGL8.3/PCNT) with ESP32S3', _mpy=10246)"
+    },
+    "psram_total": 2049088,
+    "flash_size": 8388608,
+    "vfs_total": 5242880,
+    "results": [
+      {
+        "name": "系统横幅",
+        "detail": "YugegeRobot S3-N8R2 v1.1 (LVGL8.3/PCNT) with ESP32S3 | ebd80bb-dirty on 2026-12-02",
+        "status": "INFO"
+      },
+      {
+        "name": "运行时",
+        "detail": "(name='micropython', version=(1, 19, 1), _machine='YugegeRobot S3-N8R2 v1.1 (LVGL8.3/PCNT) with ESP32S3', _mpy=10246)",
+        "status": "INFO"
+      },
+      {
+        "name": "CPU/UID",
+        "detail": "160 MHz | 98:88:E0:A8:23:2C",
+        "status": "INFO"
+      },
+      {
+        "name": "目标平台",
+        "detail": "sys.platform == 'esp32'",
+        "status": "PASS"
+      },
+      {
+        "name": "Flash 容量",
+        "detail": "8.00 MB (8388608 B) （8MB 档）",
+        "status": "PASS"
+      },
+      {
+        "name": "PSRAM 堆容量",
+        "detail": "实测档位 N8R2 匹配目标 N8R2 | 总堆 1.95 MB (2049088 B) (可用 1.87 MB (1965104 B))",
+        "status": "PASS"
+      },
+      {
+        "name": "PSRAM 读写与回收",
+        "detail": "256.0 KB (262144 B) 全量写入回读一致 | 分配前 1.87 MB (1956512 B) / 占用中 1.62 MB (1694352 B) / 回收后 1.86 MB (1948368 B) (差额 8144 B)",
+        "status": "PASS"
+      },
+      {
+        "name": "分区表详情",
+        "detail": "factory@0x10000(2.94 MB (3080192 B)) | nvs@0x9000(24.0 KB (24576 B)) | phy_init@0xF000(4.0 KB (4096 B)) | vfs@0x300000(5.00 MB (5242880 B))",
+        "status": "INFO"
+      },
+      {
+        "name": "App 分区",
+        "detail": "factory=2.94 MB (3080192 B) (>= 标准 0x2F0000)",
+        "status": "PASS"
+      },
+      {
+        "name": "VFS 分区表",
+        "detail": "vfs=5.00 MB (5242880 B) (>= 下限 4.50 MB (4718592 B))",
+        "status": "PASS"
+      },
+      {
+        "name": "VFS 容量对照",
+        "detail": "实际 5.00 MB (5242880 B) / 分区 5.00 MB (5242880 B) (利用率 100.0%), 可用 3.84 MB (4030464 B)",
+        "status": "PASS"
+      },
+      {
+        "name": "VFS 文件读写",
+        "detail": "1024B 写入回读一致",
+        "status": "PASS"
+      },
+      {
+        "name": "USB 寄存器(前)",
+        "detail": "JTAG_CONF0=0x00004200 (PAD_EN=1) | WRAP_CONF=0x00000000 (PAD_EN=0)",
+        "status": "INFO"
+      },
+      {
+        "name": "GPIO19/20 JTAG 解绑",
+        "detail": "USB_SERIAL_JTAG_CONF0_REG=0x00000100 (USB_PAD_ENABLE=0)",
+        "status": "PASS"
+      },
+      {
+        "name": "I2C0 探测 (19/20)",
+        "detail": "scan() 为空（裸板或装车外设未上电均属正常）",
+        "status": "INFO"
+      },
+      {
+        "name": "GPIO19/20 上下拉",
+        "detail": "GPIO19(UP=1, DOWN=0) | GPIO20(UP=1, DOWN=0)（弱上拉=1/弱下拉=0，符合空载普通 IO）",
+        "status": "PASS"
+      },
+      {
+        "name": "GPIO19/20 推挽/PWM",
+        "detail": "按装车安全规范已在主脚本跳过；请断开外设/确认裸板后用 verify_car_loopback.py 阶段 A 实测",
+        "status": "INFO"
+      },
+      {
+        "name": "GPIO45~48 中断与双哨兵",
+        "detail": "输入态 IRQ 注册/注销成功 [45, 46, 47, 48]；RAM 与 VFS 哨兵均完整无踩踏",
+        "status": "PASS"
+      },
+      {
+        "name": "PCNT 模块导出",
+        "detail": "Encoder / encoder / Counter / counter 均存在",
+        "status": "PASS"
+      },
+      {
+        "name": "PCNT 常量导出",
+        "detail": "IRQ_* / RISING / FALLING / UP / DOWN 齐全",
+        "status": "PASS"
+      },
+      {
+        "name": "4路 PCNT 同时初始化",
+        "detail": "Unit 0~3 含 GPIO46 均就绪: ((0, 12, 13), (1, 46, 9), (2, 17, 18), (3, 6, 7))",
+        "status": "PASS"
+      },
+      {
+        "name": "PCNT API 与 32位计数",
+        "detail": "value(±2e9)/filter_ns/pause/resume/status 正常 (prev_ns=1000->500)",
+        "status": "PASS"
+      },
+      {
+        "name": "PCNT 64位 setter",
+        "detail": "写入 10000000000 回读 1410065408（被截断为 32 位；当前固件已知限制 mp_obj_get_int_truncated）",
+        "status": "WARN"
+      },
+      {
+        "name": "PCNT 参数预校验保护",
+        "detail": "5 类非法参数均抛 ValueError 且原 Unit 0 (val=12345) 未受影响",
+        "status": "PASS"
+      },
+      {
+        "name": "PCNT 同会话接管与失效保护",
+        "detail": "旧对象 id()=-1，新对象 id()=0，5 个旧方法均抛 ValueError",
+        "status": "PASS"
+      },
+      {
+        "name": "PCNT GC Finaliser 回收",
+        "detail": "函数作用域退出 + gc.collect() 后 Unit 0 可重新创建并正常 deinit",
+        "status": "PASS"
+      },
+      {
+        "name": "PCNT Counter 基础模式",
+        "detail": "RISING/UP 与 FALLING/DOWN 初始化、读写、deinit 正常",
+        "status": "PASS"
+      },
+      {
+        "name": "machine.PWM API",
+        "detail": "具备 freq / duty_u16 / deinit（未驱动任何引脚）",
+        "status": "PASS"
+      },
+      {
+        "name": "network 模块",
+        "detail": "STA_IF(active=False) / AP_IF(active=False)",
+        "status": "PASS"
+      },
+      {
+        "name": "neopixel 模块",
+        "detail": "已内置且含 NeoPixel",
+        "status": "PASS"
+      },
+      {
+        "name": "framebuf 模块",
+        "detail": "已内置且含 FrameBuffer",
+        "status": "PASS"
+      },
+      {
+        "name": "_thread 模块",
+        "detail": "锁操作与子线程启动正常",
+        "status": "PASS"
+      },
+      {
+        "name": "基础标准库",
+        "detail": "json / uselect / struct / re / math / ticks_ms 均正常",
+        "status": "PASS"
+      },
+      {
+        "name": "bluetooth 深度校验",
+        "detail": "未编译 bluetooth 模块 （已开启 allow_no_ble，降级为 WARN；旧固件 MICROPY_PY_BLUETOOTH=0 预期如此）",
+        "status": "WARN"
+      },
+      {
+        "name": "LVGL 8.3 契约",
+        "detail": "v8.3.7 32位色(SIZE=4) | 离线 flush_cb=8次 deref=4096B（兼容 drivers/ui.py）",
+        "status": "PASS"
+      },
+      {
+        "name": "ili9XXX 屏幕驱动",
+        "detail": "可用: ['st7789', 'gc9a01', 'ili9341', 'ili9488', 'st7735']",
+        "status": "INFO"
+      },
+      {
+        "name": "espnow 模块",
+        "detail": "未编译 espnow（当前 v1.19.1 基线原本未内置，不阻塞）",
+        "status": "WARN"
+      },
+      {
+        "name": "扩展模块 uasyncio",
+        "detail": "存在",
+        "status": "INFO"
+      },
+      {
+        "name": "扩展模块 lodepng",
+        "detail": "存在",
+        "status": "INFO"
+      },
+      {
+        "name": "扩展模块 espidf",
+        "detail": "存在",
+        "status": "INFO"
+      },
+      {
+        "name": "扩展模块 webrepl",
+        "detail": "存在",
+        "status": "INFO"
+      },
+      {
+        "name": "板载 VFS 根目录",
+        "detail": "文件数=37 | boot.py=True main.py=True（本验收不依赖 drivers/）",
+        "status": "INFO"
+      }
+    ],
+    "i2c_ok": true
+  },
+  "soft_reset": {
+    "ok": true,
+    "ble_combo_tested": false,
+    "rounds": [
+      {
+        "round": 1,
+        "combo_ble": false,
+        "ok": true,
+        "saw_reboot": true
+      },
+      {
+        "round": 2,
+        "combo_ble": false,
+        "ok": true,
+        "saw_reboot": true
+      },
+      {
+        "round": 3,
+        "combo_ble": false,
+        "ok": true,
+        "saw_reboot": true
+      }
+    ]
+  },
+  "error": null,
+  "log_file": "/Users/a3500/Desktop/MIX/esp-LVGL-19-20IO释放固件/verify_firmware/logs/9888E0A8232C_20261226_215524_PASS.log",
+  "json_file": "/Users/a3500/Desktop/MIX/esp-LVGL-19-20IO释放固件/verify_firmware/logs/9888E0A8232C_20261226_215524_PASS.json"
+}

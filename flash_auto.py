@@ -200,8 +200,12 @@ def install_core_drivers(port):
                 os.path.join(SCRIPT_DIR, "upload_drivers.py"),
                 os.path.join(SCRIPT_DIR, "..", "upload_drivers.py"),
                 os.path.join(SCRIPT_DIR, "..", "..", "upload_drivers.py"),
-                "/Users/a3500/Desktop/MIX/yugege_esp32robot/upload_drivers.py",
             ]
+            cur = SCRIPT_DIR
+            for _ in range(4):
+                cur = os.path.dirname(cur)
+                candidates.append(os.path.join(cur, "01_robot_repos", "yugege_esp32robot", "upload_drivers.py"))
+                candidates.append(os.path.join(cur, "yugege_esp32robot", "upload_drivers.py"))
             ud_path = next((p for p in candidates if os.path.exists(p)), None)
             if not ud_path:
                 raise ImportError("未找到 upload_drivers.py 模块！")

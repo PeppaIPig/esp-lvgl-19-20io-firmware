@@ -95,16 +95,26 @@ def find_drivers_dir(custom_path=None):
         os.path.join(SCRIPT_DIR, "..", "05_核心驱动源码_Python"),
         os.path.join(SCRIPT_DIR, "..", "..", "core_drivers"),
         os.path.join(SCRIPT_DIR, "..", "..", "05_核心驱动源码_Python"),
-        "/Users/a3500/Desktop/MIX/yugege_esp32robot/core_drivers",
     ]
+    cur = SCRIPT_DIR
+    for _ in range(4):
+        cur = os.path.dirname(cur)
+        candidates.append(os.path.join(cur, "01_robot_repos", "yugege_esp32robot", "core_drivers"))
+        candidates.append(os.path.join(cur, "yugege_esp32robot", "core_drivers"))
     try:
         import glob
-        for pattern in (
-            "/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_*交付包*/core_drivers",
-            "/Users/a3500/Desktop/MIX/宇哥哥ESP32智能小车_*交付包*/05_核心驱动源码_Python",
-        ):
-            for matched in sorted(glob.glob(pattern), reverse=True):
-                candidates.append(matched)
+        cur = SCRIPT_DIR
+        for _ in range(4):
+            cur = os.path.dirname(cur)
+            for pattern in (
+                os.path.join(cur, "99_archive", "宇哥哥ESP32智能小车_*交付包*", "core_drivers"),
+                os.path.join(cur, "99_archive", "宇哥哥ESP32智能小车_*交付包*", "05_核心驱动源码_Python"),
+                os.path.join(cur, "99_archive", "历史交付包归档", "宇哥哥ESP32智能小车_*交付包*", "05_核心驱动源码_Python"),
+                os.path.join(cur, "宇哥哥ESP32智能小车_*交付包*", "core_drivers"),
+                os.path.join(cur, "宇哥哥ESP32智能小车_*交付包*", "05_核心驱动源码_Python"),
+            ):
+                for matched in sorted(glob.glob(pattern), reverse=True):
+                    candidates.append(matched)
     except Exception:
         pass
 
